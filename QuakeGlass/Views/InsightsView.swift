@@ -99,7 +99,8 @@ struct InsightsView: View {
                 BarMark(
                     xStart: .value("开始", Double(bin.id) + 0.12),
                     xEnd: .value("结束", Double(bin.id) + 0.88),
-                    y: .value("次数", bin.count)
+                    yStart: .value("起点", 0),
+                    yEnd: .value("次数", bin.count)
                 )
                 .foregroundStyle(Color.accentColor)
             }
