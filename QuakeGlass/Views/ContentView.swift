@@ -115,6 +115,7 @@ struct ContentView: View {
         .task {
             store.start()
             await playIntro()
+            await runDemoIfRequested()
             if notifyEnabled || majorEnabled {
                 await Notifier.shared.requestAuthorization()
             }
@@ -332,6 +333,34 @@ struct ContentView: View {
                 Label("设置", systemImage: "gearshape")
             }
             .help("设置")
+        }
+    }
+
+    // MARK: 界面检查
+
+    /// 自动构建时用来截图检查界面的启动参数（例如 `--demo detail`），平时不会用到。
+    private func runDemoIfRequested() async {
+        let arguments = CommandLine.arguments
+        guard let index = arguments.firstIndex(of: "--demo"), arguments.indices.contains(index + 1) else { return }
+        let name = arguments[index + 1]
+        // 等数据加载出来，再等开场动画结束。
+        for _ in 0..<40 where store.quakes.isEmpty {
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        try? await Task.sleep(for: .seconds(3))
+        switch name {
+        case "detail":
+            store.selectedID = store.quakes.first?.id
+        case "insights":
+            showInsights = true
+        case "analysis":
+            showAnalysis = true
+        case "search":
+            showPlaceSearch = true
+        case "settings":
+            openSettings()
+        default:
+            break
         }
     }
 

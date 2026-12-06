@@ -72,7 +72,21 @@ jobs:
             done
             exit 1
           fi
-          osascript -e 'tell application id "local.zhenji.QuakeGlass" to quit' || pkill -x QuakeGlass || true
+          pkill -x QuakeGlass || true
+          sleep 2
+
+      - name: 各个界面的截图（只用于检查，不影响结果）
+        if: success()
+        continue-on-error: true
+        run: |
+          APP="build/DerivedData/Build/Products/Release/QuakeGlass.app"
+          for NAME in detail insights analysis search settings; do
+            open -n "$APP" --args --demo "$NAME"
+            sleep 17
+            screencapture -x "build/screenshot-$NAME.png" || true
+            pkill -x QuakeGlass || true
+            sleep 2
+          done
 
       - name: 上传 DMG
         if: always()

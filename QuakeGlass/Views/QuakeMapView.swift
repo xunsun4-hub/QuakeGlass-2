@@ -3,10 +3,11 @@ import MapKit
 
 /// 地图相关的默认值。
 enum MapDefaults {
-    /// 默认视野：中国及周边。
+    /// 默认视野：中国及周边。中心有意偏西、范围放宽，
+    /// 这样窗口左侧的列表面板不会挡住新疆、西藏一带（国内地震最多的地区）。
     static let chinaRegion = MKCoordinateRegion(
-        center: CLLocationCoordinate2D(latitude: 35.0, longitude: 104.0),
-        span: MKCoordinateSpan(latitudeDelta: 42.0, longitudeDelta: 66.0)
+        center: CLLocationCoordinate2D(latitude: 36.0, longitude: 96.0),
+        span: MKCoordinateSpan(latitudeDelta: 46.0, longitudeDelta: 88.0)
     )
 
     /// 全球视野（以东亚—太平洋一侧为中心）。
