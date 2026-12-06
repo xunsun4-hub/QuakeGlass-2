@@ -1,0 +1,74 @@
+name: 构建 DMG
+
+on:
+  push:
+    branches:
+      - main
+      - "claude/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-dmg-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: 编译、自检并打包
+    # GitHub 提供的 Xcode 27 构建机（macOS 27，Apple 芯片）
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - name: 取出代码
+        uses: actions/checkout@v6
+
+      - name: 显示系统与工具版本
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+          uname -m
+
+      - name: 编译、自检、打包
+        run: bash scripts/build_dmg.sh
+
+      - name: 启动检查（运行 30 秒，确认没有闪退）并截图
+        if: success()
+        run: |
+          APP="build/DerivedData/Build/Products/Release/QuakeGlass.app"
+          open "$APP"
+          sleep 12
+          screencapture -x build/screenshot-1.png || echo "截图失败（构建机可能不允许截图）"
+          sleep 18
+          screencapture -x build/screenshot-2.png || true
+          if pgrep -x QuakeGlass > /dev/null; then
+            echo "应用仍在运行：启动检查通过。"
+          else
+            echo "应用已经退出：可能闪退了。崩溃报告："
+            ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null || true
+            for f in ~/Library/Logs/DiagnosticReports/QuakeGlass*; do
+              [ -f "$f" ] && head -n 120 "$f"
+            done
+            exit 1
+          fi
+          osascript -e 'tell application id "local.zhenji.QuakeGlass" to quit' || pkill -x QuakeGlass || true
+
+      - name: 上传 DMG
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: QuakeGlass-dmg
+          path: build/QuakeGlass-*.dmg
+          if-no-files-found: warn
+
+      - name: 上传日志与截图
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: build-logs
+          path: |
+            build/xcodebuild.log
+            build/screenshot-*.png
+          if-no-files-found: ignore
