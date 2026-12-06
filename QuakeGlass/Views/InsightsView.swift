@@ -96,7 +96,7 @@ struct InsightsView: View {
         GroupBox(stats.timeIsHourly ? "每小时次数（北京时间）" : "每日次数（北京时间）") {
             // 横轴用数值（第 n 根柱子占据 n 到 n+1），这样可以只在少数位置标注文字，不会挤在一起。
             Chart(stats.timeBins) { bin in
-                BarMark(
+                RectangleMark(
                     xStart: .value("开始", bin.barStart),
                     xEnd: .value("结束", bin.barEnd),
                     yStart: .value("起点", bin.baseline),
