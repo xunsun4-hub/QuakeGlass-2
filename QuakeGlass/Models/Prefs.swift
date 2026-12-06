@@ -103,7 +103,7 @@ enum SourceMode: String, CaseIterable, Identifiable, Sendable {
     var label: String {
         switch self {
         case .auto: return "自动（优先中国地震台网）"
-        case .cenc: return "中国地震台网中心"
+        case .cenc: return "中国地震台网速报目录"
         case .usgs: return "USGS（全球 4.5 级及以上）"
         }
     }

@@ -6,9 +6,6 @@ on:
       - main
       - "claude/**"
       - "!claude/quakeglass-build"
-    paths-ignore:
-      - "tools/probe/**"
-      - ".github/workflows/probe.yml"
   workflow_dispatch:
 
 # contents: write 只用于最后一步，把打包结果放到 claude/quakeglass-build 分支。
@@ -49,12 +46,11 @@ jobs:
               -A "QuakeGlass/1.0 (macOS)" -H "Accept: application/json, text/plain, */*" \
               -w "HTTP %{http_code}，%{size_download} 字节，类型 %{content_type}，最终地址 %{url_effective}\n" \
               "$1" || echo "请求失败"
-            head -c 600 /tmp/body.bin 2>/dev/null | LC_ALL=C tr -c '[:print:]\n' '?' || true
+            head -c 300 /tmp/body.bin 2>/dev/null | LC_ALL=C tr -c '[:print:]\n' '?' || true
             echo
             rm -f /tmp/body.bin
           }
-          check "https://news.ceic.ac.cn/ajax/google"
-          check "https://www.ceic.ac.cn/ajax/speedsearch?num=6&&page=1"
+          check "https://data.earthquake.cn/datashare/report.shtml?PAGEID=earthquake_subao&minM=0&catalog_PAGESIZE=500"
           check "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_day.geojson"
 
       - name: 启动检查（运行 30 秒，确认没有闪退）并截图

@@ -222,7 +222,7 @@ struct QuakeRow: View {
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                Text("\(Fmt.relative(quake.time, now: now)) · \(Fmt.shortTime.string(from: quake.time))")
+                Text("\(Fmt.relative(quake.time, now: now)) · \(Fmt.shortTime.string(from: quake.time))\(quake.nonNaturalType.map { " · \($0)" } ?? "")")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

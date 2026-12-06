@@ -271,7 +271,7 @@ enum AnalysisPrompt {
                 Fmt.fullTime.string(from: quake.time),
                 "\(Fmt.magnitude(quake.magnitude)) 级",
                 Fmt.depth(quake.depthKm),
-                quake.place,
+                quake.nonNaturalType.map { "\(quake.place)（事件类型：\($0)）" } ?? quake.place,
                 "\(Fmt.latitude(quake.latitude))，\(Fmt.longitude(quake.longitude))",
                 quake.status.label ?? "未说明",
             ]

@@ -11,7 +11,7 @@ enum QuakeSource: String, CaseIterable, Identifiable, Sendable {
     /// 完整名称，用于“数据来源”标注。
     var fullName: String {
         switch self {
-        case .cenc: return "中国地震台网中心"
+        case .cenc: return "中国地震台网速报目录"
         case .usgs: return "美国地质调查局（USGS）"
         }
     }
@@ -27,7 +27,7 @@ enum QuakeSource: String, CaseIterable, Identifiable, Sendable {
     /// 机构的公开网站。
     var homepage: URL {
         switch self {
-        case .cenc: return URL(string: "https://news.ceic.ac.cn/")!
+        case .cenc: return URL(string: "https://data.earthquake.cn/datashare/report.shtml?PAGEID=earthquake_subao")!
         case .usgs: return URL(string: "https://earthquake.usgs.gov/earthquakes/map/")!
         }
     }
@@ -75,6 +75,14 @@ struct Earthquake: Identifiable, Hashable, Sendable {
     let detailURL: URL?
     /// 来源是否为该事件标记了海啸相关信息（仅 USGS 提供此字段）。
     let tsunamiFlag: Bool
+    /// 来源给出的事件类型（如“天然地震”），仅部分来源提供。
+    var eventType: String? = nil
+
+    /// 来源标明这不是天然地震时，返回它的类型文字（如“爆破”“塌陷”）；否则为 nil。
+    var nonNaturalType: String? {
+        guard let eventType, !eventType.isEmpty, eventType != "天然地震" else { return nil }
+        return eventType
+    }
 
     var coordinate: CLLocationCoordinate2D {
         CLLocationCoordinate2D(latitude: latitude, longitude: longitude)

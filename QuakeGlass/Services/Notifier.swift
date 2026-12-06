@@ -51,6 +51,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.title = (level == .major) ? "【重要】\(headline)" : headline
 
         var subtitleParts: [String] = []
+        if let type = quake.nonNaturalType { subtitleParts.append("事件类型：\(type)") }
         if let label = quake.status.label { subtitleParts.append(label) }
         subtitleParts.append(quake.source.shortName)
         content.subtitle = subtitleParts.joined(separator: " · ")
@@ -59,7 +60,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         if let distanceKm {
             body += "，距你\(Fmt.roundedDistance(distanceKm))"
         }
-        content.body = body + "。"
+        body += "。"
+        // 如实说明这条速报到达本机时离发震已经过去多久，避免被误当成即时消息。
+        let delayMinutes = Int((Date().timeIntervalSince(quake.time) / 60).rounded())
+        if delayMinutes >= 2 {
+            body += "本机收到这条速报时，距发震约 \(delayMinutes) 分钟。"
+        }
+        content.body = body
         content.sound = .default
         content.userInfo = [Notifier.quakeIDKey: quake.id]
 

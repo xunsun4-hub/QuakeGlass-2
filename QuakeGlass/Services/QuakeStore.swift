@@ -1,4 +1,5 @@
 import Foundation
+import CoreLocation
 import Observation
 
 /// 应用的数据中心：定时拉取地震数据、在数据源之间切换、决定是否发通知。
@@ -23,9 +24,12 @@ final class QuakeStore {
     private(set) var pendingAlerts: [Earthquake] = []
 
     @ObservationIgnored private var pollTask: Task<Void, Never>?
-    @ObservationIgnored private var seenIDs: Set<String> = []
-    /// seenIDs 对应的“数据源”。数据源一变就重新建立基线，避免把旧记录当成新地震来通知。
-    @ObservationIgnored private var baselineSource: QuakeSource?
+    /// 每个数据源已经见过的记录编号。某个数据源第一次取到数据时只建立基线、不发通知，
+    /// 避免把启动前就有的旧记录当成新地震。
+    @ObservationIgnored private var seenIDs: [QuakeSource: Set<String>] = [:]
+    /// 已经发过通知的地震（发震时刻与震中）。用来避免同一次地震重复提醒：
+    /// 来源修订了参数、或者在两个数据源之间切换时，同一次地震的编号会不一样。
+    @ObservationIgnored private var notified: [(time: Date, latitude: Double, longitude: Double)] = []
     private let defaults: UserDefaults
     private let providers: [QuakeSource: any EarthquakeProvider]
 
@@ -87,8 +91,8 @@ final class QuakeStore {
         for source in sourceMode.order {
             guard let provider = providers[source] else { continue }
             do {
-                let list = try await provider.fetch(range: range)
-                apply(list, from: source, failures: failures)
+                let result = try await provider.fetch(range: range)
+                apply(result, from: source, failures: failures)
                 return
             } catch {
                 failures.append("\(source.shortName)：\(Network.describe(error))")
@@ -98,27 +102,49 @@ final class QuakeStore {
         errorMessage = failures.isEmpty ? "没有可用的数据源" : failures.joined(separator: "；")
     }
 
-    private func apply(_ list: [Earthquake], from source: QuakeSource, failures: [String]) {
-        let isBaseline = (baselineSource != source)
-        let fresh: [Earthquake] = isBaseline ? [] : list.filter { !seenIDs.contains($0.id) }
-
-        if isBaseline {
-            seenIDs = []
-            baselineSource = source
+    private func apply(_ result: FetchResult, from source: QuakeSource, failures: [String]) {
+        let list = result.quakes
+        var fresh: [Earthquake] = []
+        if let known = seenIDs[source] {
+            fresh = list.filter { !known.contains($0.id) }
         }
-        seenIDs.formUnion(list.map(\.id))
+        seenIDs[source, default: []].formUnion(list.map(\.id))
 
         quakes = list
         activeSource = source
         lastUpdated = Date()
         errorMessage = nil
-        fallbackNote = failures.isEmpty ? nil : "\(failures.joined(separator: "；"))，已改用\(source.shortName)"
+
+        var notes: [String] = []
+        if !failures.isEmpty {
+            notes.append("\(failures.joined(separator: "；"))，已改用\(source.shortName)")
+        }
+        if let note = result.note {
+            notes.append(note)
+        }
+        fallbackNote = notes.isEmpty ? nil : notes.joined(separator: "。")
 
         if let selectedID, !list.contains(where: { $0.id == selectedID }) {
             self.selectedID = nil
         }
 
         notify(about: fresh)
+    }
+
+    /// 两条记录是否很可能是同一次地震：发震时刻相差不到 2 分钟，震中相距不到 300 公里。
+    nonisolated static func isSameEvent(time: Date, latitude: Double, longitude: Double,
+                            asTime otherTime: Date, latitude otherLatitude: Double, longitude otherLongitude: Double) -> Bool {
+        guard abs(time.timeIntervalSince(otherTime)) <= 120 else { return false }
+        let here = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+        let there = CLLocationCoordinate2D(latitude: otherLatitude, longitude: otherLongitude)
+        return Geo.distanceKm(from: here, to: there) <= 300
+    }
+
+    private func wasNotified(_ quake: Earthquake) -> Bool {
+        notified.contains { entry in
+            QuakeStore.isSameEvent(time: quake.time, latitude: quake.latitude, longitude: quake.longitude,
+                                   asTime: entry.time, latitude: entry.latitude, longitude: entry.longitude)
+        }
     }
 
     private func notify(about fresh: [Earthquake]) {
@@ -130,6 +156,8 @@ final class QuakeStore {
             guard now.timeIntervalSince(quake.time) <= QuakeStore.notifyMaxAge else { continue }
             let level = rules.level(for: quake)
             guard level != .none else { continue }
+            guard !wasNotified(quake) else { continue }
+            notified.append((time: quake.time, latitude: quake.latitude, longitude: quake.longitude))
             Notifier.shared.post(quake: quake, distanceKm: rules.distanceKm(to: quake), level: level)
             if level == .major {
                 hasMajor = true
@@ -141,6 +169,9 @@ final class QuakeStore {
             Notifier.shared.playAlarm()
             Notifier.shared.requestAttention()
         }
+        // 只需要记住最近一段时间发过的通知。
+        let horizon = now.addingTimeInterval(-2 * QuakeStore.notifyMaxAge)
+        notified.removeAll { $0.time < horizon }
     }
 
     /// 用户已看到某条重要警告。

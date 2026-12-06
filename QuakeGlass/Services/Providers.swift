@@ -16,9 +16,17 @@ enum ProviderError: LocalizedError {
 }
 
 /// 一个地震数据源。要增加新的数据源，实现这个协议并在 QuakeStore 里登记即可。
+/// 一次取数据的结果。
+struct FetchResult: Sendable {
+    /// 按时间从新到旧排列的地震记录。
+    var quakes: [Earthquake]
+    /// 需要让用户知道的情况（例如记录太多没有取全）；没有则为 nil。
+    var note: String?
+}
+
 protocol EarthquakeProvider: Sendable {
     var source: QuakeSource { get }
-    func fetch(range: TimeRange) async throws -> [Earthquake]
+    func fetch(range: TimeRange) async throws -> FetchResult
 }
 
 /// 网络请求。只使用 HTTPS（遵循系统的 App Transport Security 默认策略）。
@@ -30,7 +38,7 @@ enum Network {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.httpAdditionalHeaders = [
             "User-Agent": "QuakeGlass/1.0 (macOS)",
-            "Accept": "application/json, text/plain, */*",
+            "Accept": "application/json, text/html, text/plain, */*",
         ]
         return URLSession(configuration: configuration)
     }()
@@ -76,13 +84,13 @@ enum Network {
 struct USGSProvider: EarthquakeProvider {
     let source = QuakeSource.usgs
 
-    func fetch(range: TimeRange) async throws -> [Earthquake] {
+    func fetch(range: TimeRange) async throws -> FetchResult {
         let address = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/\(range.usgsFeedName).geojson"
         guard let url = URL(string: address) else {
             throw ProviderError.badFormat("地址无效")
         }
         let data = try await Network.get(url)
-        return try USGSProvider.parse(data)
+        return FetchResult(quakes: try USGSProvider.parse(data), note: nil)
     }
 
     private struct Feed: Decodable {
@@ -204,153 +212,200 @@ struct USGSProvider: EarthquakeProvider {
     }
 }
 
-// MARK: - 中国地震台网中心
+// MARK: - 中国地震台网速报目录
 
-/// 中国地震台网中心（CENC）速报数据，取自其官方网站所用的数据接口。
+/// 《中国地震台网速报目录》，由中国地震台网中心产出，在国家地震科学数据中心网站上发布。
+/// 页面：https://data.earthquake.cn/datashare/report.shtml?PAGEID=earthquake_subao
 ///
-/// 注意：这两个地址是官方网站内部使用的接口，没有公开的接口文档，
-/// 返回格式是按长期以来的实际格式编写的，解析时对字段类型做了宽容处理。
-/// 若官方调整了接口，这里会解析失败，应用会按设置自动改用其他数据源并在界面上说明。
+/// 页面上的说明：收录国内 3.0 级和全球 5.5 级的地震记录，发震时刻为北京时间，“不定期更新”。
+/// 也就是说它不是分秒必争的实时接口，新地震出现在目录里会比发震时刻晚一些。
+///
+/// 注意：这是一个给人看的网页，没有公开的数据接口说明，这里解析的是网页里的表格。
+/// 网站改版后这里可能解析失败，应用会按设置自动改用其他数据源并在界面上说明。
 struct CENCProvider: EarthquakeProvider {
     let source = QuakeSource.cenc
 
-    static let endpoints = [
-        "https://news.ceic.ac.cn/ajax/google",
-        "https://www.ceic.ac.cn/ajax/speedsearch?num=6&&page=1",
-    ]
+    static let pageAddress = "https://data.earthquake.cn/datashare/report.shtml"
+    /// 一次请求最多取回的条数。
+    static let pageSize = 500
 
-    func fetch(range: TimeRange) async throws -> [Earthquake] {
-        var lastError: Error = ProviderError.empty
-        for address in CENCProvider.endpoints {
-            guard let url = URL(string: address) else { continue }
-            do {
-                let data = try await Network.get(url)
-                let list = try CENCProvider.parse(data)
-                if !list.isEmpty { return list }
-                lastError = ProviderError.empty
-            } catch {
-                lastError = error
-            }
-        }
-        throw lastError
+    /// 解析一页的结果。
+    struct Page {
+        var quakes: [Earthquake]
+        /// 按当前条件一共有多少页；大于 1 说明还有更早的记录没有取回。
+        var pageCount: Int
     }
 
-    /// 发震时刻的格式。台网发布的时刻是北京时间（UTC+8）。
+    /// 生成请求地址。起止日期按北京时间的日历日填写，前后各放宽一天；具体显示哪一段时间由界面筛选。
+    static func requestURL(range: TimeRange, now: Date = Date()) -> URL? {
+        let day: TimeInterval = 86_400
+        let begin = range.cutoff(now: now).addingTimeInterval(-day)
+        let end = now.addingTimeInterval(day)
+        var components = URLComponents(string: pageAddress)
+        components?.queryItems = [
+            URLQueryItem(name: "PAGEID", value: "earthquake_subao"),
+            URLQueryItem(name: "begtime", value: Fmt.dayKey.string(from: begin)),
+            URLQueryItem(name: "endtime", value: Fmt.dayKey.string(from: end)),
+            URLQueryItem(name: "minM", value: "0"),
+            URLQueryItem(name: "catalog_PAGESIZE", value: String(pageSize)),
+        ]
+        return components?.url
+    }
+
+    func fetch(range: TimeRange) async throws -> FetchResult {
+        guard let url = CENCProvider.requestURL(range: range) else {
+            throw ProviderError.badFormat("地址无效")
+        }
+        let data = try await Network.get(url)
+        let page = try CENCProvider.parse(data)
+        var note: String?
+        if page.pageCount > 1 {
+            note = "这段时间的记录较多，只取回了最新的 \(page.quakes.count) 条"
+        }
+        return FetchResult(quakes: page.quakes, note: note)
+    }
+
+    /// 发震时刻的格式。目录里的时刻是北京时间（UTC+8）。
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        formatter.isLenient = false
         return formatter
     }()
 
-    private static func string(_ value: Any?) -> String? {
-        if let text = value as? String {
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? nil : trimmed
+    private static let rowPattern = try? NSRegularExpression(
+        pattern: "<tr\\b.*?</tr>", options: [.caseInsensitive, .dotMatchesLineSeparators])
+    private static let cellPattern = try? NSRegularExpression(
+        pattern: "<t[dh]\\b([^>]*)>(.*?)</t[dh]>", options: [.caseInsensitive, .dotMatchesLineSeparators])
+    private static let tagPattern = try? NSRegularExpression(pattern: "<[^>]+>", options: [])
+    private static let pageCountPattern = try? NSRegularExpression(
+        pattern: "共(?:&nbsp;|\\s)*<b>(\\d+)</b>(?:&nbsp;|\\s)*页", options: [])
+
+    /// 去掉单元格里的标签和转义字符，得到纯文字。
+    static func plainText(_ fragment: String) -> String {
+        var text = fragment
+        if let tagPattern {
+            let whole = NSRange(text.startIndex..., in: text)
+            text = tagPattern.stringByReplacingMatches(in: text, options: [], range: whole, withTemplate: "")
         }
-        if let number = value as? NSNumber {
-            return number.stringValue
+        let entities = ["&nbsp;": " ", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&amp;": "&"]
+        for (entity, replacement) in entities.sorted(by: { $0.key > $1.key }) where entity != "&amp;" {
+            text = text.replacingOccurrences(of: entity, with: replacement)
         }
-        return nil
+        text = text.replacingOccurrences(of: "&amp;", with: "&")
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func number(_ value: Any?) -> Double? {
-        if let number = value as? NSNumber {
-            return number.doubleValue
+    /// 把表格拆成“行 → 可见单元格的文字”。隐藏的单元格（display:none）不算在内，这样表头和数据行的列才能对齐。
+    static func tableRows(in table: String) -> [[String]] {
+        guard let rowPattern, let cellPattern else { return [] }
+        var result: [[String]] = []
+        let whole = NSRange(table.startIndex..., in: table)
+        for rowMatch in rowPattern.matches(in: table, options: [], range: whole) {
+            guard let rowRange = Range(rowMatch.range, in: table) else { continue }
+            let row = String(table[rowRange])
+            var cells: [String] = []
+            let rowWhole = NSRange(row.startIndex..., in: row)
+            for cellMatch in cellPattern.matches(in: row, options: [], range: rowWhole) {
+                guard let attributeRange = Range(cellMatch.range(at: 1), in: row),
+                      let contentRange = Range(cellMatch.range(at: 2), in: row) else { continue }
+                let attributes = row[attributeRange].lowercased().replacingOccurrences(of: " ", with: "")
+                if attributes.contains("display:none") { continue }
+                cells.append(plainText(String(row[contentRange])))
+            }
+            if !cells.isEmpty { result.append(cells) }
         }
-        if let text = value as? String {
-            return Double(text.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-        return nil
+        return result
     }
 
-    /// 解析两种已知格式：
-    /// 1. 直接是记录数组：[ {…}, {…} ]
-    /// 2. 带括号外壳、记录放在 "shuju" 字段里：( { "shuju": [ {…} ], … } )
-    static func parse(_ data: Data) throws -> [Earthquake] {
-        guard var text = String(data: data, encoding: .utf8) else {
+    /// 解析速报目录页面。
+    /// 页面结构不是预期的样子时抛出错误；结构正确但这段时间没有记录时返回空列表。
+    static func parse(_ data: Data) throws -> Page {
+        guard let html = String(data: data, encoding: .utf8) else {
             throw ProviderError.badFormat("编码不是 UTF-8")
         }
-        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
-        if text.hasSuffix(";") { text.removeLast() }
-
-        // 去掉可能存在的括号外壳，如 "( … )" 或 "callback( … )"。
-        if text.hasSuffix(")"),
-           let open = text.firstIndex(of: "("),
-           let firstBracket = text.firstIndex(where: { $0 == "{" || $0 == "[" }),
-           open < firstBracket {
-            text = String(text[text.index(after: open)..<text.index(before: text.endIndex)])
+        guard let marker = html.range(of: "id=\"earthquake_subao_guid_catalog_data\"")
+                ?? html.range(of: "earthquake_subao_guid_catalog_data") else {
+            throw ProviderError.badFormat("页面里没有找到速报目录表格")
         }
+        let afterMarker = html[marker.upperBound...]
+        let tableEnd = afterMarker.range(of: "</table>", options: .caseInsensitive)?.lowerBound ?? afterMarker.endIndex
+        let rows = tableRows(in: String(afterMarker[..<tableEnd]))
 
-        guard let jsonData = text.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: jsonData, options: [])
-        else {
-            throw ProviderError.badFormat("不是合法的 JSON")
+        guard let headerIndex = rows.firstIndex(where: { row in row.contains { $0.contains("发震") } }) else {
+            throw ProviderError.badFormat("速报目录表格没有表头")
         }
-
-        let records: [[String: Any]]
-        if let array = object as? [[String: Any]] {
-            records = array
-        } else if let dictionary = object as? [String: Any], let array = dictionary["shuju"] as? [[String: Any]] {
-            records = array
-        } else {
-            throw ProviderError.badFormat("缺少地震记录列表")
+        let header = rows[headerIndex]
+        func column(_ keywords: String...) -> Int? {
+            header.firstIndex { title in keywords.contains { title.contains($0) } }
         }
+        guard let timeColumn = column("发震"),
+              let longitudeColumn = column("经度"),
+              let latitudeColumn = column("纬度"),
+              let magnitudeColumn = column("震级") else {
+            throw ProviderError.badFormat("速报目录表格的列与预期不一致")
+        }
+        let depthColumn = column("深度")
+        let placeColumn = column("位置", "地点")
+        let typeColumn = column("类型")
+        let catalogPage = QuakeSource.cenc.homepage
 
-        var result: [Earthquake] = []
-        var seen = Set<String>()
-        result.reserveCapacity(records.count)
-
-        for record in records {
-            guard let timeText = string(record["O_TIME"]),
-                  let time = timeFormatter.date(from: String(timeText.prefix(19))),
-                  let latitude = number(record["EPI_LAT"]),
-                  let longitude = number(record["EPI_LON"]),
-                  let magnitude = number(record["M"]),
-                  (-90.0...90.0).contains(latitude),
-                  (-180.0...180.0).contains(longitude)
+        var quakes: [Earthquake] = []
+        var candidateRows = 0
+        for row in rows[(headerIndex + 1)...] {
+            guard row.count == header.count else { continue }
+            candidateRows += 1
+            func cell(_ index: Int?) -> String? {
+                guard let index, row.indices.contains(index), !row[index].isEmpty else { return nil }
+                return row[index]
+            }
+            guard let timeText = cell(timeColumn),
+                  let time = timeFormatter.date(from: timeText),
+                  let latitudeText = cell(latitudeColumn), let latitude = Double(latitudeText),
+                  let longitudeText = cell(longitudeColumn), let longitude = Double(longitudeText),
+                  let magnitudeText = cell(magnitudeColumn), let magnitude = Double(magnitudeText),
+                  (-90.0...90.0).contains(latitude), (-180.0...180.0).contains(longitude),
+                  (-2.0...10.0).contains(magnitude)
             else { continue }
 
-            let nativeID = string(record["NEW_DID"])
-                ?? string(record["CATA_ID"])
-                ?? string(record["id"])
-                ?? "\(timeText)|\(latitude)|\(longitude)"
-            let id = "cenc:\(nativeID)"
-            if seen.contains(id) { continue }
-            seen.insert(id)
-
-            let flag = (string(record["AUTO_FLAG"]) ?? "").uppercased()
-            let status: ReviewStatus
-            if flag == "M" {
-                status = .reviewed
-            } else if flag.hasPrefix("A") {
-                status = .automatic
-            } else {
-                status = .unknown
+            var depth: Double?
+            if let depthText = cell(depthColumn), let value = Double(depthText), value >= 0 {
+                depth = value
             }
-
-            result.append(
-                Earthquake(
-                    id: id,
-                    source: .cenc,
-                    time: time,
-                    latitude: latitude,
-                    longitude: longitude,
-                    depthKm: number(record["EPI_DEPTH"]),
-                    magnitude: magnitude,
-                    magnitudeType: nil,
-                    place: string(record["LOCATION_C"]) ?? "未知地点",
-                    originalPlace: nil,
-                    status: status,
-                    detailURL: QuakeSource.cenc.homepage,
-                    tsunamiFlag: false
-                )
-            )
+            let digits = timeText.filter(\.isNumber)
+            quakes.append(Earthquake(
+                id: "cenc:\(digits)_\(latitudeText)_\(longitudeText)",
+                source: .cenc,
+                time: time,
+                latitude: latitude,
+                longitude: longitude,
+                depthKm: depth,
+                magnitude: magnitude,
+                magnitudeType: nil,
+                place: cell(placeColumn) ?? "未提供地名",
+                originalPlace: nil,
+                status: .unknown,
+                detailURL: catalogPage,
+                tsunamiFlag: false,
+                eventType: cell(typeColumn)
+            ))
+        }
+        if candidateRows > 0 && quakes.isEmpty {
+            throw ProviderError.badFormat("速报目录里的记录无法识别")
         }
 
-        return result.sorted { $0.time > $1.time }
+        var pageCount = 1
+        if let pageCountPattern,
+           let match = pageCountPattern.firstMatch(in: html, options: [], range: NSRange(html.startIndex..., in: html)),
+           let range = Range(match.range(at: 1), in: html),
+           let value = Int(html[range]) {
+            pageCount = max(1, value)
+        }
+
+        quakes.sort { $0.time > $1.time }
+        return Page(quakes: quakes, pageCount: pageCount)
     }
 }

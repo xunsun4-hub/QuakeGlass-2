@@ -42,6 +42,7 @@ enum SelfTest {
         testFormatting()
         testRangesAndRegions()
         testRules()
+        testSameEvent()
         testStats()
         testAI()
         testPlaceParsing()
@@ -54,36 +55,75 @@ enum SelfTest {
 
     // MARK: 数据解析
 
-    private static func testCENC() {
-        print("[中国地震台网 数据解析]")
-        let arrayText = """
-        [{"id":"1","CATA_ID":"CD20230806022728.00","SAVE_TIME":"2023-08-06 02:33:59","O_TIME":"2023-08-06 02:27:28","EPI_LAT":"37.16","EPI_LON":"116.34","EPI_DEPTH":10,"AUTO_FLAG":"M","EQ_TYPE":"M","M":"5.5","LOCATION_C":"山东德州市平原县","NEW_DID":"CD20230806022728"},
-         {"O_TIME":"2023-08-05 10:00:00","EPI_LAT":-20.5,"EPI_LON":"-70.25","EPI_DEPTH":"35","AUTO_FLAG":"A","M":6.1,"LOCATION_C":"智利北部"},
-         {"O_TIME":"bad","EPI_LAT":"1","EPI_LON":"2","M":"3"}]
+    /// 按速报目录页面的真实结构写的样例：表头用 td，序号后面有一个隐藏的空单元格。
+    private static func catalogHTML(rows: String, pager: String) -> String {
+        let head = ["序号", "发震日期（北京时间）", "经度(°)", "纬度(°)", "震源深度(Km)", "震级(M)", "震中位置", "事件类型"]
+            .map { "<td class='cls-data-th-list' width='10%' onmousedown=\"try{drag(this,'a','b');}catch(e){}\"><span class=\"resize_span\"><font width=\"3\">&nbsp;</font></span>\($0)</td>" }
+            .joined()
+        return """
+        <html><body><script>var s = $(".cls-navigate-info").text();</script>
+        <table class="cls-data-table" width="100%" pageid="earthquake_subao" id="earthquake_subao_guid_catalog_data" style="table-layout:fixed;"><tr  class='cls-data-tr-head-list'>\(head)</tr>\(rows)</table>
+        \(pager)
+        </body></html>
         """
-        let list = (try? CENCProvider.parse(Data(arrayText.utf8))) ?? []
-        check("数组格式：解析出 2 条有效记录", list.count == 2, "实际 \(list.count)")
-        if list.count == 2 {
-            let first = list[0]
-            check("按时间从新到旧排序", first.id == "cenc:CD20230806022728", first.id)
-            check("发震时刻按北京时间换算", first.time.timeIntervalSince1970 == 1_691_260_048, "\(first.time.timeIntervalSince1970)")
-            let firstNumbersMatch = near(first.latitude, 37.16, 1e-9) && near(first.longitude, 116.34, 1e-9)
-            check("字符串形式的数值", firstNumbersMatch && near(first.magnitude, 5.5, 1e-9))
-            check("数值形式的深度", first.depthKm == 10)
-            check("正式测定标记", first.status == .reviewed)
-            check("地名", first.place == "山东德州市平原县")
-            let second = list[1]
-            check("南纬、西经为负值", near(second.latitude, -20.5, 1e-9) && near(second.longitude, -70.25, 1e-9))
-            check("字符串形式的深度", second.depthKm == 35)
-            check("自动测定标记", second.status == .automatic)
+    }
+
+    private static func catalogRow(_ index: Int, _ cells: [String]) -> String {
+        let body = cells
+            .map { "<td  class='cls-data-td-list'  width='10%' align='center'><div style='' class='cls-data-content-list'>\($0)</div></td>" }
+            .joined()
+        return "<tr id=\"earthquake_subao_guid_catalog_tr_\(index)\" class=\"cls-data-tr-even\"><td  class='cls-data-td-list'  width='50px'; align='center'><div style='' class='cls-data-content-list'>\(index + 1)</div></td><td style='display:none' ></td>\(body)</tr>"
+    }
+
+    private static func testCENC() {
+        print("[中国地震台网速报目录 页面解析]")
+        let rows = [
+            catalogRow(0, ["2026-12-05 06:15:55", "-179.45", "-21.95", "600", "6.4", "斐济群岛以南海域", "天然地震"]),
+            catalogRow(1, ["2026-12-07 03:26:31", "90.73", "43.32", "10", "4.2", "新疆吐鲁番市鄯善县", "天然地震"]),
+            catalogRow(2, ["不是时间", "100.00", "30.00", "10", "3.0", "格式不对的一行", "天然地震"]),
+            catalogRow(3, ["2026-12-06 08:00:00", "112.50", "37.80", "", "3.1", "山西太原市某地", "塌陷"]),
+        ].joined()
+        let pager = "每页&nbsp;<b>500</b>&nbsp;条&nbsp;当前第&nbsp;<b>1</b>&nbsp;页/共&nbsp;<b>3</b>&nbsp;页&nbsp;"
+        do {
+            let page = try CENCProvider.parse(Data(catalogHTML(rows: rows, pager: pager).utf8))
+            let list = page.quakes
+            check("解析出 3 条有效记录（格式不对的一行被跳过）", list.count == 3, "实际 \(list.count)")
+            check("读出总页数", page.pageCount == 3, "实际 \(page.pageCount)")
+            if list.count == 3 {
+                let first = list[0]
+                check("按时间从新到旧排序", first.place == "新疆吐鲁番市鄯善县", first.place)
+                // 北京时间 2026-12-07 03:26:31 即 UTC 2026-12-06 19:26:31。
+                check("发震时刻按北京时间换算", first.time.timeIntervalSince1970 == 1_796_585_191, "\(first.time.timeIntervalSince1970)")
+                check("经度、纬度没有取反（表格里经度在前）", near(first.longitude, 90.73, 1e-9) && near(first.latitude, 43.32, 1e-9))
+                check("深度与震级", first.depthKm == 10 && near(first.magnitude, 4.2, 1e-9))
+                check("记录编号", first.id == "cenc:20261207032631_43.32_90.73", first.id)
+                check("事件类型", first.eventType == "天然地震" && first.nonNaturalType == nil)
+                check("目录没有说明测定类型时不标注", first.status == .unknown)
+                let second = list[1]
+                check("没有深度时为空", second.depthKm == nil)
+                check("非天然地震会被标出", second.nonNaturalType == "塌陷")
+                let third = list[2]
+                check("南纬、西经为负值", near(third.latitude, -21.95, 1e-9) && near(third.longitude, -179.45, 1e-9))
+            }
+        } catch {
+            check("解析速报目录页面", false, "\(error)")
         }
 
-        let wrapped = """
-        ({"shuju":[{"O_TIME":"2024-01-01 08:00:00","EPI_LAT":"30.1","EPI_LON":"101.2","EPI_DEPTH":8,"AUTO_FLAG":"M","M":"4.2","LOCATION_C":"四川甘孜州康定市","CATA_ID":"X1"}],"jieguo":"1","page":"1","num":20})
-        """
-        let wrappedList = (try? CENCProvider.parse(Data(wrapped.utf8))) ?? []
-        check("带括号外壳的格式：解析出 1 条", wrappedList.count == 1, "实际 \(wrappedList.count)")
-        check("格式不对时报错而不是崩溃", (try? CENCProvider.parse(Data("<html>".utf8))) == nil)
+        let emptyRow = "<tr id=\"earthquake_subao_guid_catalog_nodata_tr\" class=\"cls-data-tr-even\"><td  class='cls-data-td-list'  bgcolor='#ffffff' colspan='8'>无数据</td></tr>"
+        let emptyPage = try? CENCProvider.parse(Data(catalogHTML(rows: emptyRow, pager: "").utf8))
+        check("没有记录的页面：返回空列表而不是报错", emptyPage != nil && emptyPage?.quakes.isEmpty == true && emptyPage?.pageCount == 1)
+        check("不是速报目录的页面：报错而不是崩溃", (try? CENCProvider.parse(Data("<html><body>404</body></html>".utf8))) == nil)
+        let brokenRows = catalogRow(0, ["x", "y", "z", "", "", "", ""])
+        check("记录全部无法识别时报错", (try? CENCProvider.parse(Data(catalogHTML(rows: brokenRows, pager: "").utf8))) == nil)
+        check("去掉标签与转义字符", CENCProvider.plainText("<div> A&amp;B&nbsp;<b>c</b> </div>") == "A&B c")
+
+        // 2026-12-06 19:30:00 UTC，即北京时间 12 月 7 日 03:30。
+        let now = Date(timeIntervalSince1970: 1_796_585_400)
+        let todayAddress = CENCProvider.requestURL(range: .today, now: now)?.absoluteString ?? ""
+        check("“今日”的请求日期：前一天到后一天", todayAddress.contains("begtime=2026-12-06") && todayAddress.contains("endtime=2026-12-08"), todayAddress)
+        let monthAddress = CENCProvider.requestURL(range: .month, now: now)?.absoluteString ?? ""
+        check("“30 天”的请求日期", monthAddress.contains("begtime=2026-11-06") && monthAddress.contains("endtime=2026-12-08"), monthAddress)
+        check("请求地址的其余参数", todayAddress.hasPrefix("https://data.earthquake.cn/datashare/report.shtml?PAGEID=earthquake_subao") && todayAddress.contains("catalog_PAGESIZE=500") && todayAddress.contains("minM=0"), todayAddress)
     }
 
     private static func testUSGS() {
@@ -208,6 +248,20 @@ enum SelfTest {
         let groupNames = groups.map { $0.name }
         check("按地区分组并排序", groupNames == ["新疆", "西藏", RegionClassifier.otherLabel], "\(groupNames)")
         check("分组内的最大震级", groups.first?.maxMagnitude == 4.4)
+    }
+
+    private static func testSameEvent() {
+        print("[重复提醒的判断]")
+        let time = Date(timeIntervalSince1970: 1_796_585_191)
+        let close = QuakeStore.isSameEvent(time: time, latitude: 43.32, longitude: 90.73,
+                                           asTime: time.addingTimeInterval(8), latitude: 43.40, longitude: 90.60)
+        check("时刻差 8 秒、相距十几公里：同一次地震", close)
+        let later = QuakeStore.isSameEvent(time: time, latitude: 43.32, longitude: 90.73,
+                                           asTime: time.addingTimeInterval(600), latitude: 43.32, longitude: 90.73)
+        check("同一地点但相隔 10 分钟：不是同一次", !later)
+        let far = QuakeStore.isSameEvent(time: time, latitude: 43.32, longitude: 90.73,
+                                         asTime: time.addingTimeInterval(5), latitude: 30.00, longitude: 103.00)
+        check("时刻接近但相距上千公里：不是同一次", !far)
     }
 
     private static func testRules() {
@@ -356,16 +410,21 @@ enum SelfTest {
     private static func liveChecks() async {
         print("[联网检查：只报告结果]")
         do {
-            let list = try await USGSProvider().fetch(range: .day)
+            let list = try await USGSProvider().fetch(range: .day).quakes
             print("  USGS：成功，\(list.count) 条。最新一条：\(list.first.map { "\(Fmt.magnitude($0.magnitude)) 级 \($0.place)" } ?? "无")")
         } catch {
             print("  USGS：失败，\(Network.describe(error))")
         }
         do {
-            let list = try await CENCProvider().fetch(range: .day)
-            print("  中国地震台网：成功，\(list.count) 条。最新一条：\(list.first.map { "\(Fmt.magnitude($0.magnitude)) 级 \($0.place)" } ?? "无")")
+            let result = try await CENCProvider().fetch(range: .week)
+            let list = result.quakes
+            print("  中国地震台网速报目录：成功，最近 7 天取回 \(list.count) 条。")
+            for quake in list.prefix(5) {
+                print("    \(Fmt.fullTime.string(from: quake.time))  \(Fmt.magnitude(quake.magnitude)) 级  \(quake.place)  深 \(Fmt.depth(quake.depthKm))  \(quake.eventType ?? "")")
+            }
+            if let note = result.note { print("    提示：\(note)") }
         } catch {
-            print("  中国地震台网：失败，\(Network.describe(error))（在中国大陆以外的网络环境下可能无法访问）")
+            print("  中国地震台网速报目录：失败，\(Network.describe(error))")
         }
     }
 }

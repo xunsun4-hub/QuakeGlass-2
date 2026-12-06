@@ -95,6 +95,7 @@ struct QuakeDetailPanel: View {
     private var headerSubtitle: String {
         var parts = [Fmt.relative(quake.time)]
         if let status = quake.status.label { parts.append(status) }
+        if let type = quake.nonNaturalType { parts.append(type) }
         return parts.joined(separator: " · ")
     }
 
@@ -106,6 +107,9 @@ struct QuakeDetailPanel: View {
             InfoRow(label: "震源深度", value: Fmt.depth(quake.depthKm))
             if let type = quake.magnitudeType, !type.isEmpty {
                 InfoRow(label: "震级类型", value: type)
+            }
+            if let eventType = quake.eventType, !eventType.isEmpty {
+                InfoRow(label: "事件类型", value: eventType)
             }
             if let original = quake.originalPlace {
                 InfoRow(label: "来源原文", value: original)
