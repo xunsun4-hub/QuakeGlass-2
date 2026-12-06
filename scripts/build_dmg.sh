@@ -15,7 +15,7 @@ ARCHS_WANTED="${QUAKEGLASS_ARCHS:-arm64 x86_64}"
 
 mkdir -p "$BUILD_DIR"
 
-echo "==> 编译（架构：$ARCHS_WANTED）"
+echo "==> 编译（架构：${ARCHS_WANTED}）"
 set +e
 xcodebuild \
   -project QuakeGlass.xcodeproj \
@@ -30,7 +30,7 @@ STATUS=$?
 set -e
 
 if [ "$STATUS" -ne 0 ]; then
-  echo "编译失败。错误如下（完整日志：$LOG）："
+  echo "编译失败。错误如下（完整日志：${LOG}）："
   grep -E "error:|error :|fatal error" "$LOG" | sort -u | head -200 || true
   echo "---- 日志末尾 ----"
   tail -n 40 "$LOG"
