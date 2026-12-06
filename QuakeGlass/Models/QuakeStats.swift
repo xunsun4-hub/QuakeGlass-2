@@ -6,6 +6,12 @@ struct QuakeStats {
         let id: Int
         let label: String
         let count: Int
+
+        /// 画时间图时柱子的左右边界：第 n 根柱子占据横轴上 n 到 n+1 这一段，两边各留一点空隙。
+        var barStart: Double { Double(id) + 0.12 }
+        var barEnd: Double { Double(id) + 0.88 }
+        /// 柱子的底边。
+        var baseline: Int { 0 }
     }
 
     let total: Int
@@ -115,6 +121,11 @@ struct QuakeStats {
             positions.append(Double(index) + 0.5)
         }
         return positions
+    }
+
+    /// 时间图横轴的范围。
+    var timeAxisDomain: ClosedRange<Double> {
+        0.0...Double(max(1, timeBins.count))
     }
 
     /// 横轴某个位置对应的文字。

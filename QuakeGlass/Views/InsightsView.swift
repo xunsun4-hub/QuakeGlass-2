@@ -97,14 +97,14 @@ struct InsightsView: View {
             // 横轴用数值（第 n 根柱子占据 n 到 n+1），这样可以只在少数位置标注文字，不会挤在一起。
             Chart(stats.timeBins) { bin in
                 BarMark(
-                    xStart: .value("开始", Double(bin.id) + 0.12),
-                    xEnd: .value("结束", Double(bin.id) + 0.88),
-                    yStart: .value("起点", 0),
+                    xStart: .value("开始", bin.barStart),
+                    xEnd: .value("结束", bin.barEnd),
+                    yStart: .value("起点", bin.baseline),
                     yEnd: .value("次数", bin.count)
                 )
                 .foregroundStyle(Color.accentColor)
             }
-            .chartXScale(domain: 0.0...Double(max(1, stats.timeBins.count)))
+            .chartXScale(domain: stats.timeAxisDomain)
             .chartXAxis {
                 AxisMarks(values: stats.timeTickPositions) { value in
                     AxisGridLine()
