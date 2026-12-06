@@ -94,15 +94,24 @@ struct InsightsView: View {
 
     private func timeSection(_ stats: QuakeStats) -> some View {
         GroupBox(stats.timeIsHourly ? "每小时次数（北京时间）" : "每日次数（北京时间）") {
+            // 横轴用数值（第 n 根柱子占据 n 到 n+1），这样可以只在少数位置标注文字，不会挤在一起。
             Chart(stats.timeBins) { bin in
                 BarMark(
-                    x: .value("时间", bin.label),
+                    xStart: .value("开始", Double(bin.id) + 0.12),
+                    xEnd: .value("结束", Double(bin.id) + 0.88),
                     y: .value("次数", bin.count)
                 )
                 .foregroundStyle(Color.accentColor)
             }
+            .chartXScale(domain: 0.0...Double(max(1, stats.timeBins.count)))
             .chartXAxis {
-                AxisMarks(values: stats.timeTickLabels)
+                AxisMarks(values: stats.timeTickPositions) { value in
+                    AxisGridLine()
+                    AxisTick()
+                    AxisValueLabel {
+                        Text(stats.timeLabel(at: value.as(Double.self) ?? -1))
+                    }
+                }
             }
             .frame(height: 150)
             .padding(.top, 6)

@@ -95,12 +95,16 @@ struct InfoRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
+            // 标签不换行、不截断；剩下的宽度优先给右边的内容，内容放不下时换行而不是截断。
             Text(label)
                 .foregroundStyle(.secondary)
-            Spacer(minLength: 8)
+                .fixedSize()
+            Spacer(minLength: 0)
             Text(value)
                 .multilineTextAlignment(.trailing)
                 .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
         }
         .font(.callout)
     }

@@ -28,6 +28,10 @@ enum Fmt {
     static let clock = makeFormatter("HH:mm")
     /// 例：2026-12-06（用于按天分组）
     static let dayKey = makeFormatter("yyyy-MM-dd")
+    /// 例：2026年12月6日
+    static let dayText = makeFormatter("yyyy年M月d日")
+    /// 例：19:32:05
+    static let secondsClock = makeFormatter("HH:mm:ss")
     /// 例：12/6
     static let dayLabel = makeFormatter("M/d")
 

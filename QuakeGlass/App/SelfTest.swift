@@ -312,6 +312,9 @@ enum SelfTest {
         let hourlyTotal = hourlyCounts.reduce(0, +)
         check("按小时分组共 25 段、落入 2 次", hourlyCounts.count == 25 && hourlyTotal == 2 && hourly.timeIsHourly, "\(hourlyCounts)")
         let hourlyLabels = Set(hourly.timeBins.map { $0.label })
+        let tickCount = hourly.timeTickPositions.count
+        check("时间图的刻度数量适中", tickCount >= 3 && tickCount <= 7, "实际 \(tickCount)")
+        check("刻度位置对应的文字", hourly.timeLabel(at: 0.5) == hourly.timeBins.first?.label && hourly.timeLabel(at: -1) == "")
         check("小时段标签不重复", hourlyLabels.count == 25)
     }
 

@@ -102,8 +102,8 @@ struct QuakeDetailPanel: View {
     /// 数据来源直接给出的参数。
     private var parameterRows: some View {
         VStack(alignment: .leading, spacing: 9) {
-            InfoRow(label: "发震时刻", value: "\(Fmt.fullTime.string(from: quake.time))\n北京时间")
-            InfoRow(label: "震中经纬度", value: "\(Fmt.latitude(quake.latitude))，\(Fmt.longitude(quake.longitude))")
+            InfoRow(label: "发震时刻", value: "\(Fmt.dayText.string(from: quake.time))\n\(Fmt.secondsClock.string(from: quake.time)) 北京时间")
+            InfoRow(label: "震中经纬度", value: "\(Fmt.latitude(quake.latitude))\n\(Fmt.longitude(quake.longitude))")
             InfoRow(label: "震源深度", value: Fmt.depth(quake.depthKm))
             if let type = quake.magnitudeType, !type.isEmpty {
                 InfoRow(label: "震级类型", value: type)

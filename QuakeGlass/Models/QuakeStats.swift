@@ -107,6 +107,23 @@ struct QuakeStats {
         timeBins = slots
     }
 
+    /// 时间图横轴上要标出的位置：每隔几根柱子标一个，位置取柱子的正中（第 n 根柱子占据 n 到 n+1）。
+    var timeTickPositions: [Double] {
+        let step = max(1, Int((Double(timeBins.count) / 6.0).rounded(.up)))
+        var positions: [Double] = []
+        for index in timeBins.indices where index % step == 0 {
+            positions.append(Double(index) + 0.5)
+        }
+        return positions
+    }
+
+    /// 横轴某个位置对应的文字。
+    func timeLabel(at position: Double) -> String {
+        let index = Int(position.rounded(.down))
+        guard timeBins.indices.contains(index) else { return "" }
+        return timeBins[index].label
+    }
+
     /// 横轴上要标出的刻度（每隔几个标一个，避免文字挤在一起）。
     var timeTickLabels: [String] {
         let step = max(1, Int((Double(timeBins.count) / 8.0).rounded(.up)))
