@@ -6,6 +6,9 @@ on:
       - main
       - "claude/**"
       - "!claude/quakeglass-build"
+    paths-ignore:
+      - "tools/probe/**"
+      - ".github/workflows/probe.yml"
   workflow_dispatch:
 
 # contents: write 只用于最后一步，把打包结果放到 claude/quakeglass-build 分支。
