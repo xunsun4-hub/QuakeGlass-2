@@ -99,6 +99,9 @@ final class QuakeStore {
         let range = timeRange
         let sources = enabledSources
         guard !sources.isEmpty else {
+            quakes = []
+            activeSources = []
+            fallbackNote = nil
             errorMessage = "没有启用任何数据来源，请到“设置 › 数据”里至少选一个。"
             return
         }

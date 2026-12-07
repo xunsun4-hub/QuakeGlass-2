@@ -63,7 +63,8 @@ struct QuakeDetailPanel: View {
                 agencyComparison
             }
             locationRows
-            if let insight = assistant.insights[quake.id] {
+            // 解读按地震编号保存；合并后主记录换了机构时，用其他机构的编号也能找到。
+            if let insight = quake.allSolutions.lazy.compactMap({ assistant.insights[$0.id] }).first {
                 insightCard(insight)
             }
             Divider().opacity(0.5)
