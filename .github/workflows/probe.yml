@@ -1,0 +1,21 @@
+name: 数据源接口实测（临时）
+
+on:
+  push:
+    branches:
+      - "claude/quakeglass-app"
+    paths:
+      - "tools/probe/**"
+      - ".github/workflows/probe.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+      - name: 实测接口
+        run: python3 tools/probe/probe.py
