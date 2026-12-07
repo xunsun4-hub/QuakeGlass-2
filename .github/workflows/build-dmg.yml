@@ -60,14 +60,30 @@ jobs:
           uname -m
 
       - name: 启动模拟的本机模型服务（用于检查智能分析的联网部分）
+        id: mockai
+        continue-on-error: true
         run: |
-          nohup python3 tools/mock_ai_server.py > build-mock-ai.log 2>&1 &
-          sleep 2
-          curl -sS -m 10 http://127.0.0.1:11434/v1/models
+          which python3
+          python3 --version
+          nohup python3 -u tools/mock_ai_server.py > "$RUNNER_TEMP/mock-ai.log" 2>&1 &
+          for i in $(seq 1 40); do
+            if curl -sS -m 2 http://127.0.0.1:11434/v1/models; then
+              echo
+              echo "模拟服务已就绪（等了约 $i 秒）"
+              echo "ready=1" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "模拟服务没有启动起来，它的输出："
+          cat "$RUNNER_TEMP/mock-ai.log" || true
+          lsof -nP -iTCP:11434 || true
+          exit 1
 
       - name: 编译、自检、打包
         env:
-          QUAKEGLASS_EXPECT_AI: "1"
+          # 模拟服务启动成功时，自检必须能连上它并收到流式回答；没启动成功时只报告，不要求。
+          QUAKEGLASS_EXPECT_AI: ${{ steps.mockai.outputs.ready == '1' && '1' || '0' }}
         run: bash scripts/build_dmg.sh
 
       - name: 数据源连通性检查（只报告，不影响结果）

@@ -9,6 +9,9 @@
 """
 
 import json
+import socket
+import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -64,7 +67,19 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
 
 
+class IPv6Server(ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+
+
 if __name__ == "__main__":
-    server = ThreadingHTTPServer(("127.0.0.1", 11434), Handler)
-    print("模拟模型服务已启动：http://127.0.0.1:11434/v1")
-    server.serve_forever()
+    # “localhost”可能先解析成 IPv6 的 ::1，所以 IPv4 和 IPv6 的本机地址都监听。
+    servers = [ThreadingHTTPServer(("127.0.0.1", 11434), Handler)]
+    try:
+        servers.append(IPv6Server(("::1", 11434), Handler))
+    except OSError as error:
+        print(f"没有监听 IPv6 本机地址：{error}", flush=True)
+    for extra in servers[1:]:
+        threading.Thread(target=extra.serve_forever, daemon=True).start()
+    print("模拟模型服务已启动：http://localhost:11434/v1", flush=True)
+    sys.stdout.flush()
+    servers[0].serve_forever()
