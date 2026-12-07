@@ -88,7 +88,8 @@ final class AssistantStore {
     }
 
     private enum Job {
-        case chat(question: String, kind: Message.Kind)
+        /// 回答用户的提问。userMessageID 是这次提问在对话里的那条消息。
+        case chat(question: String, kind: Message.Kind, userMessageID: UUID)
         case briefing(automatic: Bool)
         case insight(Earthquake)
 
@@ -97,6 +98,18 @@ final class AssistantStore {
                 return true
             }
             return false
+        }
+
+        /// 是否是用户自己要求的（提问、解读、手动生成简报）。
+        var isUserInitiated: Bool {
+            switch self {
+            case .chat:
+                return true
+            case .briefing(let automatic):
+                return !automatic
+            case .insight:
+                return false
+            }
         }
     }
 
@@ -177,21 +190,24 @@ final class AssistantStore {
     func send(_ question: String) {
         let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        messages.append(Message(role: .user, kind: .chat, raw: trimmed))
-        enqueue(.chat(question: trimmed, kind: .chat), first: true)
+        let message = Message(role: .user, kind: .chat, raw: trimmed)
+        messages.append(message)
+        enqueue(.chat(question: trimmed, kind: .chat, userMessageID: message.id))
     }
 
     /// 请模型解读某一次地震（用户在详情里点了“智能解读”）。
     func explain(_ quake: Earthquake) {
         let title = "\(Fmt.magnitude(quake.magnitude)) 级 · \(quake.place)"
-        messages.append(Message(role: .user, kind: .chat, raw: "请解读这次地震：\(title)"))
+        let message = Message(role: .user, kind: .chat, raw: "请解读这次地震：\(title)")
+        messages.append(message)
         enqueue(.chat(question: AnalysisPrompt.insightRequest(for: quake),
-                      kind: .insight(quakeID: quake.id, title: title, automatic: false)), first: true)
+                      kind: .insight(quakeID: quake.id, title: title, automatic: false),
+                      userMessageID: message.id))
     }
 
     /// 立即按当前列表生成一份简报（用户主动要求）。
     func requestBriefing() {
-        enqueue(.briefing(automatic: false), first: true)
+        enqueue(.briefing(automatic: false))
     }
 
     /// 停止正在进行的回答。
@@ -224,13 +240,14 @@ final class AssistantStore {
     func regenerate() {
         guard canRegenerate, let index = messages.lastIndex(where: { $0.role == .user }) else { return }
         let question = messages[index].raw
+        let userMessageID = messages[index].id
         let lastKind = messages.last?.kind ?? .chat
         messages.removeSubrange((index + 1)...)
         if let quakeID = insightQuakeID(lastKind),
            let quake = quakeStore?.quakes.first(where: { $0.id == quakeID }) {
-            enqueue(.chat(question: AnalysisPrompt.insightRequest(for: quake), kind: lastKind), first: true)
+            enqueue(.chat(question: AnalysisPrompt.insightRequest(for: quake), kind: lastKind, userMessageID: userMessageID))
         } else {
-            enqueue(.chat(question: question, kind: .chat), first: true)
+            enqueue(.chat(question: question, kind: .chat, userMessageID: userMessageID))
         }
     }
 
@@ -273,12 +290,12 @@ final class AssistantStore {
         let now = Date()
         guard AssistantStore.shouldGenerateBriefing(now: now, lastDay: briefedDay) else { return }
         briefedDay = Fmt.dayKey.string(from: now)
-        enqueue(.briefing(automatic: true), first: false)
+        enqueue(.briefing(automatic: true))
     }
 
     private func alertRaised(for quake: Earthquake) {
         guard proactiveAllowed else { return }
-        enqueue(.insight(quake), first: false)
+        enqueue(.insight(quake))
     }
 
     // MARK: 对话历史
@@ -308,7 +325,8 @@ final class AssistantStore {
 
     // MARK: 执行
 
-    private func enqueue(_ job: Job, first: Bool) {
+    /// 排队：用户自己要求的按先后顺序排在前面，主动服务的排在后面。
+    private func enqueue(_ job: Job) {
         if job.isProactiveInsight {
             let waiting = queue.filter(\.isProactiveInsight).count
             if waiting >= AssistantStore.maxQueuedInsights,
@@ -316,8 +334,9 @@ final class AssistantStore {
                 queue.remove(at: oldest)
             }
         }
-        if first {
-            queue.insert(job, at: 0)
+        if job.isUserInitiated {
+            let position = queue.firstIndex(where: { !$0.isUserInitiated }) ?? queue.count
+            queue.insert(job, at: position)
         } else {
             queue.append(job)
         }
@@ -335,9 +354,10 @@ final class AssistantStore {
         let kind: Message.Kind
 
         switch job {
-        case .chat(let question, let messageKind):
-            // 最后一条是这次的提问本身，不算在历史里。
-            let earlier = Array(messages.dropLast())
+        case .chat(let question, let messageKind, let userMessageID):
+            // 只把这次提问之前的消息当作历史。
+            let questionIndex = messages.firstIndex(where: { $0.id == userMessageID }) ?? messages.count
+            let earlier = Array(messages[..<questionIndex])
             // 最近一条主动生成的内容也告诉模型，用户可能会接着问。
             if let recent = earlier.last(where: { $0.kind.isAutomatic && $0.errorText == nil && !$0.text.isEmpty }) {
                 system.content += "\n\n你之前自动生成过下面这段内容，用户可能会问到它：\n" + recent.text

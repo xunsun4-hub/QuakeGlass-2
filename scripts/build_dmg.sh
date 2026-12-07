@@ -1,6 +1,6 @@
 #!/bin/bash
 # 编译“震迹”并打包成 DMG。
-# 需要：macOS 26.6 或更高版本，已安装 Xcode 27。
+# 需要：已安装 Xcode 26.6 或更高版本。
 # 用法：bash scripts/build_dmg.sh
 # 可选环境变量：QUAKEGLASS_ARCHS（默认 "arm64 x86_64"，即同时支持 Apple 芯片和 Intel 芯片）
 set -euo pipefail
