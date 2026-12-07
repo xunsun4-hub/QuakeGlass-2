@@ -39,6 +39,11 @@ final class QuakeStore {
     @ObservationIgnored private var notified: [(time: Date, latitude: Double, longitude: Double)] = []
     /// 各来源最近一次取回的记录，以及取回的时间和当时的时间范围。
     @ObservationIgnored private var cache: [QuakeSource: (quakes: [Earthquake], note: String?, at: Date, range: TimeRange)] = [:]
+    /// 各来源上一次成功取数据时，请求覆盖的起始时间。只有发震时刻不早于它、而上次又没有的记录才算新地震：
+    /// 切换到更长的时间范围时，多出来的旧记录不会被当成新地震。
+    @ObservationIgnored private var coveredSince: [QuakeSource: Date] = [:]
+    /// 某个来源取数据失败时，它上一次的结果最多再沿用这么久。
+    private static let cacheLifetime: TimeInterval = 30 * 60
 
     private let defaults: UserDefaults
 
@@ -131,17 +136,19 @@ final class QuakeStore {
         for source in due {
             switch outcomes[source] {
             case .success(let result):
-                cache[source] = (quakes: result.quakes, note: result.note, at: now, range: range)
-                if let known = seenIDs[source] {
-                    for quake in result.quakes where !known.contains(quake.id) {
+                if let known = seenIDs[source], let windowStart = coveredSince[source] {
+                    for quake in result.quakes where !known.contains(quake.id) && quake.time >= windowStart {
                         freshIDs.insert(quake.id)
                     }
                 }
                 seenIDs[source, default: []].formUnion(result.quakes.map(\.id))
+                cache[source] = (quakes: result.quakes, note: result.note, at: now, range: range)
+                coveredSince[source] = range.cutoff(now: now)
             case .failure(let error):
                 failures.append("\(source.shortName)：\(Network.describe(error))")
-                // 这次失败了，但如果之前取到过同一时间范围的数据，先继续用旧的。
-                if let cached = cache[source], cached.range != range {
+                // 这次失败了：之前取到过同一时间范围、而且不太旧的数据先继续用，否则不再显示。
+                if let cached = cache[source],
+                   cached.range != range || now.timeIntervalSince(cached.at) > QuakeStore.cacheLifetime {
                     cache[source] = nil
                 }
             case .none:

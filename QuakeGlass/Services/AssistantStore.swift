@@ -5,17 +5,27 @@ import Observation
 struct AnalysisContext {
     var quakes: [Earthquake]
     var rangeLabel: String
+    /// 取到数据的来源，例如“中国地震台网、USGS、EMSC”。
     var sourceName: String
+    /// 是否有多个来源（同一次地震已合并）。
+    var mergedSources: Bool
+    /// 主窗口里设置的最低震级；0 表示不筛选。
+    var minMagnitude: Double
     var home: HomeLocation?
     var includeDistance: Bool
 
     /// 界面上用的一句话说明，例如“今日 · 42 次地震 · 中国地震台网、USGS”。
     var summary: String {
-        "\(rangeLabel) · \(quakes.count) 次地震 · \(sourceName)"
+        var text = "\(rangeLabel) · \(quakes.count) 次地震"
+        if minMagnitude > 0 {
+            text += "（\(Fmt.magnitude(minMagnitude)) 级及以上）"
+        }
+        return text + " · \(sourceName)"
     }
 
     var dataBlock: String {
         AnalysisPrompt.dataBlock(quakes: quakes, rangeLabel: rangeLabel, sourceName: sourceName,
+                                 mergedSources: mergedSources, minMagnitude: minMagnitude,
                                  home: home, includeDistance: includeDistance)
     }
 }
@@ -23,7 +33,7 @@ struct AnalysisContext {
 /// 智能分析的状态：对话内容、正在进行的回答，以及“主动服务”。
 ///
 /// 主动服务指两件事，都由本应用自己发起、不需要用户提问：
-/// 1. 每天第一次取到数据后，生成一份当日简报；
+/// 1. 每天北京时间 7 点以后第一次取到数据时，按主窗口当前的时间范围生成一份简报；
 /// 2. 有新地震触发提醒时，自动生成一段解读。
 /// 默认只在接口位于本机（例如 Ollama）时才会主动调用；远程接口需要用户在设置里另外允许。
 @MainActor
@@ -38,17 +48,30 @@ final class AssistantStore {
         enum Kind: Equatable {
             /// 用户提问和对应的回答。
             case chat
-            /// 自动生成的当日简报。
-            case briefing
+            /// 简报；automatic 表示是主动服务生成的。
+            case briefing(automatic: Bool)
             /// 对某一次地震的解读；automatic 表示是主动服务生成的。
             case insight(quakeID: String, title: String, automatic: Bool)
+
+            var isAutomatic: Bool {
+                switch self {
+                case .chat:
+                    return false
+                case .briefing(let automatic):
+                    return automatic
+                case .insight(_, _, let automatic):
+                    return automatic
+                }
+            }
         }
 
         let id = UUID()
         var role: Role
         var kind: Kind
-        /// 模型输出的原文（可能含思考过程标记）。
+        /// 模型输出的原文（可能含思考过程标记）；用户消息就是用户输入的文字。
         var raw = ""
+        /// 生成这条回答时依据的数据范围，例如“今日 · 42 次地震 · USGS”。
+        var scope: String?
         var date = Date()
         var isStreaming = false
         var errorText: String?
@@ -66,8 +89,15 @@ final class AssistantStore {
 
     private enum Job {
         case chat(question: String, kind: Message.Kind)
-        case briefing
+        case briefing(automatic: Bool)
         case insight(Earthquake)
+
+        var isProactiveInsight: Bool {
+            if case .insight = self {
+                return true
+            }
+            return false
+        }
     }
 
     private(set) var messages: [Message] = []
@@ -77,22 +107,28 @@ final class AssistantStore {
     /// 各次地震的解读（地震编号 → 文字），供详情面板显示。
     private(set) var insights: [String: String] = [:]
 
-    /// 对话窗口是否正开着。
-    var isVisible = false {
+    /// 对话窗口是否正开着。打开时，未读数清零。
+    @ObservationIgnored var isVisible = false {
         didSet {
-            if isVisible { unread = 0 }
+            if isVisible {
+                unread = 0
+            }
         }
     }
 
     @ObservationIgnored private weak var quakeStore: QuakeStore?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var queue: [Job] = []
-    /// 已经生成过简报的日期（北京时间）。
+    /// 已经生成过自动简报的日期（北京时间，例如“2026-12-07”）。
     @ObservationIgnored private var briefedDay: String?
     private let defaults: UserDefaults
 
-    /// 每次请求里最多带上多少条之前的对话。
-    private static let historyLimit = 6
+    /// 每次请求里最多带上几组之前的问答。
+    private static let historyPairs = 3
+    /// 排队等待的自动解读最多几条；更多时丢弃最早的。
+    private static let maxQueuedInsights = 3
+    /// 对话里最多保留多少条消息。
+    private static let maxMessages = 200
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -119,17 +155,20 @@ final class AssistantStore {
         let cutoff = range.cutoff()
         let all = quakeStore?.quakes ?? []
         let sources = quakeStore?.activeSources ?? []
-        var sourceName = SourceSelection.summary(sources)
-        if sources.count > 1 {
-            sourceName += "（同一次地震已合并，参数取自排在最前面的机构）"
-        }
         return AnalysisContext(
             quakes: all.filter { $0.time >= cutoff && $0.magnitude >= minimum },
             rangeLabel: range.label,
-            sourceName: sourceName,
+            sourceName: SourceSelection.summary(sources),
+            mergedSources: sources.count > 1,
+            minMagnitude: minimum,
             home: HomeLocation.current(from: defaults),
             includeDistance: defaults.bool(forKey: PrefKey.aiIncludeDistance)
         )
+    }
+
+    /// 最近一条主动生成、已经完成的消息（简报或解读），用于主窗口上的提示。
+    var latestAutomatic: Message? {
+        messages.last { $0.kind.isAutomatic && !$0.isStreaming && $0.errorText == nil && !$0.text.isEmpty }
     }
 
     // MARK: 用户操作
@@ -150,16 +189,23 @@ final class AssistantStore {
                       kind: .insight(quakeID: quake.id, title: title, automatic: false)), first: true)
     }
 
-    /// 立即生成一份简报（用户主动要求）。
+    /// 立即按当前列表生成一份简报（用户主动要求）。
     func requestBriefing() {
-        enqueue(.briefing, first: true)
+        enqueue(.briefing(automatic: false), first: true)
     }
 
     /// 停止正在进行的回答。
     func stop() {
         task?.cancel()
         task = nil
-        finishStreaming(error: nil)
+        if let index = messages.lastIndex(where: { $0.isStreaming }) {
+            messages[index].isStreaming = false
+            if messages[index].text.isEmpty {
+                messages.remove(at: index)
+            } else {
+                messages[index].errorText = "已停止"
+            }
+        }
         isBusy = false
         runNext()
     }
@@ -176,16 +222,30 @@ final class AssistantStore {
 
     /// 最后一个问题重新回答一遍。
     func regenerate() {
-        guard !isBusy, let index = messages.lastIndex(where: { $0.role == .user }) else { return }
+        guard canRegenerate, let index = messages.lastIndex(where: { $0.role == .user }) else { return }
         let question = messages[index].raw
+        let lastKind = messages.last?.kind ?? .chat
         messages.removeSubrange((index + 1)...)
-        enqueue(.chat(question: question, kind: .chat), first: true)
+        if let quakeID = insightQuakeID(lastKind),
+           let quake = quakeStore?.quakes.first(where: { $0.id == quakeID }) {
+            enqueue(.chat(question: AnalysisPrompt.insightRequest(for: quake), kind: lastKind), first: true)
+        } else {
+            enqueue(.chat(question: question, kind: .chat), first: true)
+        }
     }
 
-    /// 能否重新回答：最后一条是已经结束的回答，并且前面有用户的问题。
+    private func insightQuakeID(_ kind: Message.Kind) -> String? {
+        if case .insight(let quakeID, _, _) = kind {
+            return quakeID
+        }
+        return nil
+    }
+
+    /// 能否重新回答：最后一条是已经结束、由用户提问得到的回答。
     var canRegenerate: Bool {
-        guard !isBusy, let last = messages.last, last.role == .assistant, case .chat = last.kind else { return false }
-        return messages.contains { $0.role == .user }
+        guard !isBusy, let last = messages.last, last.role == .assistant, !last.kind.isAutomatic else { return false }
+        guard messages.count >= 2 else { return false }
+        return messages[messages.count - 2].role == .user
     }
 
     // MARK: 主动服务
@@ -201,12 +261,19 @@ final class AssistantStore {
         return config.isLocal || defaults.bool(forKey: PrefKey.aiProactiveRemote)
     }
 
+    /// 是否该生成今天的自动简报：北京时间 7 点以后，并且今天还没有生成过。
+    /// 7 点以前不生成，避免在凌晨生成一份几乎没有内容的“今日”简报。
+    nonisolated static func shouldGenerateBriefing(now: Date, lastDay: String?) -> Bool {
+        guard Fmt.beijingCalendar.component(.hour, from: now) >= 7 else { return false }
+        return lastDay != Fmt.dayKey.string(from: now)
+    }
+
     private func dataRefreshed() {
         guard proactiveAllowed, quakeStore?.lastUpdated != nil else { return }
-        let today = Fmt.dayKey.string(from: Date())
-        guard briefedDay != today else { return }
-        briefedDay = today
-        enqueue(.briefing, first: false)
+        let now = Date()
+        guard AssistantStore.shouldGenerateBriefing(now: now, lastDay: briefedDay) else { return }
+        briefedDay = Fmt.dayKey.string(from: now)
+        enqueue(.briefing(automatic: true), first: false)
     }
 
     private func alertRaised(for quake: Earthquake) {
@@ -214,9 +281,41 @@ final class AssistantStore {
         enqueue(.insight(quake), first: false)
     }
 
+    // MARK: 对话历史
+
+    /// 从已有的消息里取出最近几组“用户提问 + 模型回答”，用来让模型接着上文回答。
+    /// 只取一问一答紧挨着、并且已经顺利完成的组，这样发给模型的角色一定是一问一答交替出现，
+    /// 有些模型的对话模板不接受两条回答连在一起。
+    nonisolated static func historyTurns(from messages: [Message], pairLimit: Int) -> [ChatTurn] {
+        var pairs: [[ChatTurn]] = []
+        var index = 0
+        while index + 1 < messages.count {
+            let question = messages[index]
+            let answer = messages[index + 1]
+            if question.role == .user, answer.role == .assistant, !answer.kind.isAutomatic,
+               !answer.isStreaming, answer.errorText == nil, !answer.text.isEmpty {
+                pairs.append([
+                    ChatTurn(role: .user, content: question.text),
+                    ChatTurn(role: .assistant, content: answer.text),
+                ])
+                index += 2
+            } else {
+                index += 1
+            }
+        }
+        return pairs.suffix(pairLimit).flatMap { $0 }
+    }
+
     // MARK: 执行
 
     private func enqueue(_ job: Job, first: Bool) {
+        if job.isProactiveInsight {
+            let waiting = queue.filter(\.isProactiveInsight).count
+            if waiting >= AssistantStore.maxQueuedInsights,
+               let oldest = queue.firstIndex(where: \.isProactiveInsight) {
+                queue.remove(at: oldest)
+            }
+        }
         if first {
             queue.insert(job, at: 0)
         } else {
@@ -231,30 +330,32 @@ final class AssistantStore {
         isBusy = true
 
         let context = currentContext()
-        var turns = [AnalysisPrompt.systemTurn(data: context.dataBlock)]
+        var system = AnalysisPrompt.systemTurn(data: context.dataBlock)
+        var turns: [ChatTurn] = []
         let kind: Message.Kind
-        let automatic: Bool
+
         switch job {
         case .chat(let question, let messageKind):
-            // 带上最近几条已经完成的对话，让模型能接着上文回答。
-            let finished = messages.dropLast().filter { !$0.isStreaming && $0.errorText == nil && !$0.text.isEmpty }
-            for message in finished.suffix(AssistantStore.historyLimit) {
-                turns.append(ChatTurn(role: message.role == .user ? .user : .assistant, content: message.text))
+            // 最后一条是这次的提问本身，不算在历史里。
+            let earlier = Array(messages.dropLast())
+            // 最近一条主动生成的内容也告诉模型，用户可能会接着问。
+            if let recent = earlier.last(where: { $0.kind.isAutomatic && $0.errorText == nil && !$0.text.isEmpty }) {
+                system.content += "\n\n你之前自动生成过下面这段内容，用户可能会问到它：\n" + recent.text
             }
+            turns = AssistantStore.historyTurns(from: earlier, pairLimit: AssistantStore.historyPairs)
             turns.append(ChatTurn(role: .user, content: question))
             kind = messageKind
-            automatic = false
-        case .briefing:
-            turns.append(ChatTurn(role: .user, content: AnalysisPrompt.briefingRequest))
-            kind = .briefing
-            automatic = true
+        case .briefing(let automatic):
+            turns = [ChatTurn(role: .user, content: AnalysisPrompt.briefingRequest)]
+            kind = .briefing(automatic: automatic)
         case .insight(let quake):
-            turns.append(ChatTurn(role: .user, content: AnalysisPrompt.insightRequest(for: quake)))
+            turns = [ChatTurn(role: .user, content: AnalysisPrompt.insightRequest(for: quake))]
             kind = .insight(quakeID: quake.id, title: "\(Fmt.magnitude(quake.magnitude)) 级 · \(quake.place)", automatic: true)
-            automatic = true
         }
+        turns.insert(system, at: 0)
 
         var answer = Message(role: .assistant, kind: kind)
+        answer.scope = context.summary
         answer.isStreaming = true
         messages.append(answer)
         let answerID = answer.id
@@ -268,10 +369,10 @@ final class AssistantStore {
                     self?.append(piece, to: answerID)
                 }
                 if Task.isCancelled { return }
-                self?.completed(answerID, automatic: automatic, error: nil)
+                self?.completed(answerID, error: nil)
             } catch {
                 if Task.isCancelled { return }
-                self?.completed(answerID, automatic: automatic, error: AIClient.describe(error, config: config))
+                self?.completed(answerID, error: AIClient.describe(error, config: config))
             }
         }
     }
@@ -281,13 +382,19 @@ final class AssistantStore {
         messages[index].raw += piece
     }
 
-    private func completed(_ id: UUID, automatic: Bool, error: String?) {
+    private func completed(_ id: UUID, error: String?) {
         task = nil
         if let index = messages.lastIndex(where: { $0.id == id }) {
             messages[index].isStreaming = false
-            messages[index].errorText = error
+            var problem = error
+            if problem == nil && messages[index].text.isEmpty {
+                problem = "模型只输出了思考过程，没有给出回答。可以换一个模型再试。"
+            }
+            messages[index].errorText = problem
             let message = messages[index]
-            if error == nil, !message.text.isEmpty {
+            let automatic = message.kind.isAutomatic
+
+            if problem == nil {
                 if case .insight(let quakeID, let title, _) = message.kind {
                     insights[quakeID] = message.text
                     if automatic, defaults.bool(forKey: PrefKey.aiProactiveNotify) {
@@ -302,29 +409,25 @@ final class AssistantStore {
                 messages.remove(at: index)
             }
         }
+        if messages.count > AssistantStore.maxMessages {
+            messages.removeFirst(messages.count - AssistantStore.maxMessages)
+        }
         isBusy = false
         runNext()
     }
 
-    private func finishStreaming(error: String?) {
-        guard let index = messages.lastIndex(where: { $0.isStreaming }) else { return }
-        messages[index].isStreaming = false
-        messages[index].errorText = error
-        if messages[index].text.isEmpty && error == nil {
-            messages.remove(at: index)
-        }
-    }
-
     // MARK: 界面检查
 
-    /// 自动构建时用来检查界面的样例对话，平时不会用到。
+    /// 自动构建时用来检查界面的样例对话（内容是虚构的示例），平时不会用到。
     func loadDemoConversation() {
-        var briefing = Message(role: .assistant, kind: .briefing)
-        briefing.raw = "今日共记录到 42 次地震，其中 4.0–4.9 级 29 次，5.0–5.9 级 11 次，6.0–6.9 级 2 次。\n最大的一次是 03:26:31 发生在示例地点的 **6.1 级**地震，震源深度 10 千米。\n国内记录到 5 次，最大为 4.2 级。\n这是震后速报，不是地震预警。"
+        var briefing = Message(role: .assistant, kind: .briefing(automatic: true))
+        briefing.scope = "今日 · 42 次地震 · 示例数据"
+        briefing.raw = "（示例）今日共记录到 42 次地震，其中 4.0–4.9 级 29 次，5.0–5.9 级 11 次，6.0–6.9 级 2 次。\n最大的一次是 03:26:31 发生在示例地点的 **6.1 级**地震，震源深度 10 千米。\n国内记录到 5 次，最大为 4.2 级。\n这是震后速报，不是地震预警。"
         messages.append(briefing)
         messages.append(Message(role: .user, kind: .chat, raw: "各机构给的震级为什么不一样？"))
         var answer = Message(role: .assistant, kind: .chat)
-        answer.raw = "不同机构使用的台站、计算方法和震级类型（例如 mb、Mw）不一样，所以同一次地震的震级常常相差 0.1 到 0.3，这是正常现象。\n- 列表里取的是排在最前面的机构的参数；\n- 其他机构的结果可以在详情面板里对比。"
+        answer.scope = briefing.scope
+        answer.raw = "不同机构使用的台站、计算方法和震级类型（例如 mb、Mw）不一样，所以同一次地震的震级常有零点几级的差别，这是正常现象。\n- 列表和地图用的是排在最前面的机构给出的参数；\n- 其他机构的结果可以在详情里对比。"
         messages.append(answer)
     }
 }

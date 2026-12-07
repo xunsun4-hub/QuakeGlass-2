@@ -272,12 +272,20 @@ enum AnalysisPrompt {
         quakes: [Earthquake],
         rangeLabel: String,
         sourceName: String,
+        mergedSources: Bool = false,
+        minMagnitude: Double = 0,
         home: HomeLocation?,
         includeDistance: Bool,
-        limit: Int = defaultLimit
+        limit: Int = AnalysisPrompt.defaultLimit
     ) -> String {
         var lines: [String] = []
         lines.append("数据来源：\(sourceName)。时间范围：\(rangeLabel)。时间均为北京时间。")
+        if mergedSources {
+            lines.append("多家机构报告的同一次地震已经合并成一条，参数取自排在最前面的机构，括号里是其他机构给出的震级。")
+        }
+        if minMagnitude > 0 {
+            lines.append("按用户的筛选设置，只包含 \(Fmt.magnitude(minMagnitude)) 级及以上的地震。")
+        }
 
         // 统计结果由程序算好，避免模型自己数错。
         lines.append("统计：本范围内共有 \(quakes.count) 次地震记录。")
@@ -376,5 +384,34 @@ enum AnalysisPrompt {
             }
         }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// 把模型的回答整理成适合在对话气泡里显示的样子。
+enum ChatText {
+    /// 标题行（以 # 开头）改成加粗的一行；“- ”“* ”“+ ”开头的列表统一换成“• ”。
+    static func displayMarkdown(_ text: String) -> String {
+        var lines: [String] = []
+        for rawLine in text.components(separatedBy: "\n") {
+            let indentCount = rawLine.prefix(while: { $0 == " " || $0 == "\t" }).count
+            let indent = String(rawLine.prefix(indentCount))
+            let body = String(rawLine.dropFirst(indentCount))
+            if body.hasPrefix("#") {
+                let title = String(body.drop(while: { $0 == "#" })).trimmingCharacters(in: .whitespaces)
+                lines.append(title.isEmpty ? "" : "**\(title)**")
+            } else if body.hasPrefix("- ") || body.hasPrefix("* ") || body.hasPrefix("+ ") {
+                lines.append(indent + "• " + String(body.dropFirst(2)))
+            } else {
+                lines.append(rawLine)
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// 再把行内的加粗、行内代码等 Markdown 转成带样式的文字；换行原样保留。
+    static func attributed(_ text: String) -> AttributedString {
+        let prepared = displayMarkdown(text)
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return (try? AttributedString(markdown: prepared, options: options)) ?? AttributedString(prepared)
     }
 }

@@ -162,7 +162,7 @@ struct QuakeDetailPanel: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(10)
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     /// 模型对这次地震的解读（主动服务生成，或用户点“智能解读”后生成）。
@@ -178,7 +178,7 @@ struct QuakeDetailPanel: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     /// 由本应用根据经纬度计算或查询出来的内容。

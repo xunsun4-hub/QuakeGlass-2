@@ -96,7 +96,7 @@ jobs:
           done
           # 连着模拟的模型服务实际问一个问题，并让主动服务生成一份简报。
           open -n "$APP" --args --demo live -aiModel mock-model
-          sleep 22
+          sleep 40
           screencapture -x "build/screenshot-live.png" || true
           pkill -x QuakeGlass || true
 

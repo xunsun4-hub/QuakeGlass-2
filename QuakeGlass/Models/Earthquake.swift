@@ -72,7 +72,7 @@ enum QuakeSource: String, CaseIterable, Identifiable, Sendable {
         case .emsc: return "全球，本应用取 4.5 级及以上。"
         case .gfz: return "全球，本应用取 4.5 级及以上。"
         case .ga: return "最近 7 天：澳大利亚及全球较大地震，本应用取 3.5 级及以上。"
-        case .bmkg: return "印度尼西亚及周边最近 15 条较大地震。"
+        case .bmkg: return "印度尼西亚及周边最近 15 次 5.0 级及以上地震（按其数据页面说明）。"
         case .geonet: return "新西兰及周边，本应用取 4.0 级及以上。"
         case .ingv: return "意大利及周边，以及全球较大地震，本应用取 3.5 级及以上。"
         case .nrcan: return "加拿大及周边，本应用取 3.5 级及以上。"

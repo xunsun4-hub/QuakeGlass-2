@@ -478,6 +478,42 @@ enum SelfTest {
         check("合并后的记录带上其他机构的震级", mergedBlock.contains("中国地震台网（USGS 5.2）") && mergedBlock.contains("国内地震：1 次"), mergedBlock)
         check("解读请求里写明这次地震", AnalysisPrompt.insightRequest(for: mergedSample).contains("新疆某地") && AnalysisPrompt.insightRequest(for: mergedSample).contains("USGS 5.2 级"))
         check("系统提示带上数据", AnalysisPrompt.systemTurn(data: "DATA").role == .system && AnalysisPrompt.systemTurn(data: "DATA").content.hasSuffix("DATA"))
+        let filtered = AnalysisPrompt.dataBlock(quakes: [], rangeLabel: "今日", sourceName: "A、B", mergedSources: true, minMagnitude: 4.5, home: nil, includeDistance: false)
+        check("数据里说明了合并与震级筛选", filtered.contains("已经合并成一条") && filtered.contains("只包含 4.5 级及以上") && filtered.contains("（没有记录）"))
+
+        // 对话显示
+        let markdown = ChatText.displayMarkdown("### 标题\n- 一\n* 二\n  - 三\n**加粗**开头\n*斜体*")
+        check("标题改成加粗、列表符号统一", markdown == "**标题**\n• 一\n• 二\n  • 三\n**加粗**开头\n*斜体*", markdown)
+        check("行内加粗转成样式文字", String(ChatText.attributed("这是**重点**").characters) == "这是重点")
+
+        // 对话历史：只取一问一答紧挨着、已经完成的组，角色严格交替
+        typealias Message = AssistantStore.Message
+        var briefing = Message(role: .assistant, kind: .briefing(automatic: true))
+        briefing.raw = "简报内容"
+        var failed = Message(role: .assistant, kind: .chat)
+        failed.raw = "半截"
+        failed.errorText = "连接失败"
+        let history: [Message] = [
+            briefing,
+            Message(role: .user, kind: .chat, raw: "问题一"),
+            Message(role: .assistant, kind: .chat, raw: "<think>想</think>回答一"),
+            Message(role: .user, kind: .chat, raw: "问题二"),
+            failed,
+            Message(role: .user, kind: .chat, raw: "问题三"),
+            Message(role: .assistant, kind: .insight(quakeID: "x", title: "t", automatic: false), raw: "解读三"),
+            Message(role: .assistant, kind: .insight(quakeID: "y", title: "t", automatic: true), raw: "自动解读"),
+        ]
+        let turns = AssistantStore.historyTurns(from: history, pairLimit: 3)
+        check("历史只含完成的问答，去掉思考过程", turns.map(\.content) == ["问题一", "回答一", "问题三", "解读三"], "\(turns.map(\.content))")
+        check("历史里用户与模型交替出现", turns.enumerated().allSatisfy { $0.element.role == ($0.offset % 2 == 0 ? .user : .assistant) })
+        check("历史条数有上限", AssistantStore.historyTurns(from: history, pairLimit: 1).map(\.content) == ["问题三", "解读三"])
+
+        // 每日简报的时间：北京时间 7 点以后、当天还没生成过
+        let beforeSeven = Date(timeIntervalSince1970: 1_796_585_400)   // 北京时间 12 月 7 日 03:30
+        let afterSeven = Date(timeIntervalSince1970: 1_796_605_200)    // 北京时间 12 月 7 日 09:00
+        check("7 点以前不生成简报", !AssistantStore.shouldGenerateBriefing(now: beforeSeven, lastDay: nil))
+        check("7 点以后生成当天的简报", AssistantStore.shouldGenerateBriefing(now: afterSeven, lastDay: nil) && AssistantStore.shouldGenerateBriefing(now: afterSeven, lastDay: "2026-12-06"))
+        check("同一天只生成一次", !AssistantStore.shouldGenerateBriefing(now: afterSeven, lastDay: "2026-12-07"))
     }
 
     // MARK: 地名库

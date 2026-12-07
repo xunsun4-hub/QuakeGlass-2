@@ -45,7 +45,7 @@ struct MenuBarContent: View {
             showMainWindow()
         }
         Button("立即刷新") {
-            Task { await store.refresh() }
+            Task { await store.refresh(force: true) }
         }
         Button("设置…") {
             NSApplication.shared.activate()

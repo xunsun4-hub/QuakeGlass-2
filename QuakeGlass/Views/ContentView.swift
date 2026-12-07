@@ -210,12 +210,21 @@ struct ContentView: View {
                         }
                     )
                     Spacer(minLength: 0)
-                    StatusPill(
-                        title: statusTitle,
-                        detail: statusDetail,
-                        isWarning: store.errorMessage != nil || store.fallbackNote != nil || store.isStale,
-                        isLoading: store.isLoading && store.lastUpdated == nil
-                    )
+                    VStack(spacing: 8) {
+                        if assistant.unread > 0, let latest = assistant.latestAutomatic {
+                            AssistantChip(message: latest, count: assistant.unread) {
+                                analysisFocus = nil
+                                showAnalysis = true
+                            }
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                        StatusPill(
+                            title: statusTitle,
+                            detail: statusDetail,
+                            isWarning: store.errorMessage != nil || store.fallbackNote != nil || store.isStale,
+                            isLoading: store.isLoading && store.lastUpdated == nil
+                        )
+                    }
                     Spacer(minLength: 0)
                     // 给系统的地图缩放按钮留出位置。
                     Color.clear.frame(width: 52, height: 1)
@@ -226,6 +235,7 @@ struct ContentView: View {
         .animation(.spring(duration: 0.45, bounce: 0.18), value: store.selectedID)
         .animation(.spring(duration: 0.45, bounce: 0.18), value: showList)
         .animation(.spring(duration: 0.45, bounce: 0.18), value: store.pendingAlerts.count)
+        .animation(.spring(duration: 0.45, bounce: 0.18), value: assistant.unread)
     }
 
     // MARK: 状态条文字
@@ -314,13 +324,12 @@ struct ContentView: View {
                 analysisFocus = nil
                 showAnalysis = true
             } label: {
-                Label("智能分析", systemImage: assistant.unread > 0 ? "sparkles.rectangle.stack.fill" : "sparkles")
+                Label("智能分析", systemImage: "sparkles")
             }
-            .badge(assistant.unread)
             .help(assistant.unread > 0 ? "有 \(assistant.unread) 条新的简报或解读" : "用本地模型或你配置的模型接口解读数据")
 
             Button {
-                Task { await store.refresh() }
+                Task { await store.refresh(force: true) }
             } label: {
                 Label("刷新", systemImage: "arrow.clockwise")
             }
@@ -357,9 +366,14 @@ struct ContentView: View {
             assistant.loadDemoConversation()
             showAnalysis = true
         case "live":
+            // 连着本机（自动构建时是模拟的）模型服务，走一遍提问、解读和简报。
             showAnalysis = true
-            try? await Task.sleep(for: .seconds(4))
+            try? await Task.sleep(for: .seconds(3))
             assistant.send("今天有哪些值得注意的地震？")
+            if let first = store.quakes.first {
+                assistant.explain(first)
+            }
+            assistant.requestBriefing()
         case "search":
             showPlaceSearch = true
         case "settings":

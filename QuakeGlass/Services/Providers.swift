@@ -456,7 +456,7 @@ enum UTCTime {
     /// 生成请求参数里用的 UTC 时间，例如“2026-12-07T13:12:15”。
     static func queryString(_ date: Date) -> String {
         let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
-        return String(format: "%04d-%02d-%02dT%02d:%02d:%02d",
+        return String(format: "%04ld-%02ld-%02ldT%02ld:%02ld:%02ld",
                       parts.year ?? 0, parts.month ?? 0, parts.day ?? 0,
                       parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0)
     }
