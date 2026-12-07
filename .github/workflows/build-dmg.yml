@@ -5,7 +5,7 @@ on:
     branches:
       - main
       - "claude/**"
-      - "!claude/quakeglass-build"
+      - "!claude/quakeglass-build*"
   workflow_dispatch:
 
 # contents: write 只用于最后一步，把打包结果放到 claude/quakeglass-build 分支。
@@ -18,13 +18,34 @@ concurrency:
 
 jobs:
   build:
-    name: 编译、自检并打包
-    # GitHub 提供的 Xcode 27 构建机（macOS 27，Apple 芯片）
-    runs-on: xcode-27
+    # 两台构建机同时做：首选 GitHub 的 Xcode 27 构建机（macOS 27，Apple 芯片）；
+    # 它排不上队时，通用的 macOS 26 构建机用上面装的最新 Xcode 编译，至少能检查代码和打包。
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - title: Xcode 27 构建机
+            runner: xcode-27
+            select-xcode: false
+            out-branch: claude/quakeglass-build
+          - title: 备用 macOS 26 构建机
+            runner: macos-26
+            select-xcode: true
+            out-branch: claude/quakeglass-build-macos26
+    name: ${{ matrix.title }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     steps:
       - name: 取出代码
         uses: actions/checkout@v6
+
+      - name: 选用这台构建机上最新的 Xcode
+        if: matrix.select-xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          NEWEST="$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)"
+          echo "使用 $NEWEST"
+          sudo xcode-select -s "$NEWEST/Contents/Developer"
 
       - name: 显示系统与工具版本
         run: |
@@ -104,7 +125,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: QuakeGlass-dmg
+          name: QuakeGlass-dmg-${{ matrix.runner }}
           path: build/QuakeGlass-*.dmg
           if-no-files-found: warn
 
@@ -112,16 +133,17 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: build-logs
+          name: build-logs-${{ matrix.runner }}
           path: |
             build/xcodebuild.log
             build/screenshot-*.png
           if-no-files-found: ignore
 
-      - name: 把打包结果放到 claude/quakeglass-build 分支
+      - name: 把打包结果放到单独的分支
         if: success()
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          OUT_BRANCH: ${{ matrix.out-branch }}
         run: |
           OUT="$RUNNER_TEMP/build-output"
           rm -rf "$OUT"
@@ -129,13 +151,19 @@ jobs:
           cp build/QuakeGlass-*.dmg "$OUT/"
           cp build/screenshot-*.png "$OUT/" 2>/dev/null || true
           gzip -c build/xcodebuild.log > "$OUT/xcodebuild.log.gz"
-          printf '这个分支由自动构建生成，只存放最近一次的打包结果。\n对应的源代码提交：%s\n' "$GITHUB_SHA" > "$OUT/README.txt"
+          {
+            printf '这个分支由自动构建生成，只存放最近一次的打包结果。\n'
+            printf '对应的源代码提交：%s\n' "$GITHUB_SHA"
+            printf '构建机：%s\n' "${{ matrix.runner }}"
+            sw_vers
+            xcodebuild -version
+          } > "$OUT/README.txt"
           cd "$OUT"
           git init -q
-          git checkout -q -b claude/quakeglass-build
+          git checkout -q -b "$OUT_BRANCH"
           git add -A
           git -c user.name="github-actions[bot]" \
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
               commit -q -m "Build output for ${GITHUB_SHA}"
-          git push -q -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" claude/quakeglass-build
-          echo "已更新 claude/quakeglass-build 分支。"
+          git push -q -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$OUT_BRANCH"
+          echo "已更新 $OUT_BRANCH 分支。"
