@@ -17,6 +17,7 @@ enum Launcher {
 struct QuakeGlassApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var store = QuakeStore()
+    @State private var assistant = AssistantStore()
     @AppStorage(PrefKey.showMenuBarExtra) private var showMenuBarExtra: Bool = PrefDefault.showMenuBarExtra
 
     init() {
@@ -27,13 +28,14 @@ struct QuakeGlassApp: App {
         WindowGroup("震迹", id: AppWindow.mainID) {
             ContentView()
                 .environment(store)
+                .environment(assistant)
                 .frame(minWidth: 980, minHeight: 640)
         }
         .defaultSize(width: 1280, height: 800)
         .commands {
             CommandGroup(after: .toolbar) {
                 Button("刷新数据") {
-                    Task { await store.refresh() }
+                    Task { await store.refresh(force: true) }
                 }
                 .keyboardShortcut("r", modifiers: .command)
             }

@@ -4,11 +4,12 @@ import MapKit
 /// 主窗口：全窗口地图，上面悬浮地震列表、详情、警告条和状态条。
 struct ContentView: View {
     @Environment(QuakeStore.self) private var store
+    @Environment(AssistantStore.self) private var assistant
     @Environment(\.openSettings) private var openSettings
 
     @AppStorage(PrefKey.timeRange) private var timeRange: TimeRange = PrefDefault.timeRange
     @AppStorage(PrefKey.listMode) private var listMode: ListMode = PrefDefault.listMode
-    @AppStorage(PrefKey.sourceMode) private var sourceMode: SourceMode = PrefDefault.sourceMode
+    @AppStorage(PrefKey.enabledSources) private var enabledSources: String = PrefDefault.enabledSources
     @AppStorage(PrefKey.minMagnitudeShown) private var minMagnitude: Double = PrefDefault.minMagnitudeShown
     @AppStorage(PrefKey.mapStyle) private var mapStyle: MapStyleChoice = PrefDefault.mapStyle
     @AppStorage(PrefKey.homeName) private var homeName: String = PrefDefault.homeName
@@ -94,7 +95,7 @@ struct ContentView: View {
                 quakes: visible,
                 rangeLabel: timeRange.label,
                 rangeSeconds: timeRange.span(),
-                sourceName: store.activeSource?.fullName ?? "—"
+                sourceName: store.sourceSummary
             )
         }
         .sheet(isPresented: $showPlaceSearch) {
@@ -104,15 +105,11 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $showAnalysis) {
-            AnalysisView(
-                quakes: visible,
-                focus: analysisFocus,
-                rangeLabel: timeRange.label,
-                sourceName: store.activeSource?.fullName ?? "—",
-                home: home
-            )
+            AssistantView(focus: analysisFocus)
+                .environment(assistant)
         }
         .task {
+            assistant.attach(to: store)
             store.start()
             await playIntro()
             await runDemoIfRequested()
@@ -123,8 +120,8 @@ struct ContentView: View {
         .onChange(of: timeRange) {
             Task { await store.refresh() }
         }
-        .onChange(of: sourceMode) {
-            Task { await store.refresh() }
+        .onChange(of: enabledSources) {
+            Task { await store.refresh(force: true) }
         }
         .onChange(of: store.selectedID) { _, newValue in
             selectionChanged(to: newValue)
@@ -317,9 +314,10 @@ struct ContentView: View {
                 analysisFocus = nil
                 showAnalysis = true
             } label: {
-                Label("智能分析", systemImage: "sparkles")
+                Label("智能分析", systemImage: assistant.unread > 0 ? "sparkles.rectangle.stack.fill" : "sparkles")
             }
-            .help("用本地模型或你配置的模型接口解读数据")
+            .badge(assistant.unread)
+            .help(assistant.unread > 0 ? "有 \(assistant.unread) 条新的简报或解读" : "用本地模型或你配置的模型接口解读数据")
 
             Button {
                 Task { await store.refresh() }
@@ -355,6 +353,13 @@ struct ContentView: View {
             showInsights = true
         case "analysis":
             showAnalysis = true
+        case "chat":
+            assistant.loadDemoConversation()
+            showAnalysis = true
+        case "live":
+            showAnalysis = true
+            try? await Task.sleep(for: .seconds(4))
+            assistant.send("今天有哪些值得注意的地震？")
         case "search":
             showPlaceSearch = true
         case "settings":

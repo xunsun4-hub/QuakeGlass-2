@@ -38,6 +38,9 @@ enum SelfTest {
 
         testCENC()
         testUSGS()
+        testFDSN()
+        testOtherAgencies()
+        testMerger()
         testGeo()
         testFormatting()
         testRangesAndRegions()
@@ -124,6 +127,132 @@ enum SelfTest {
         let monthAddress = CENCProvider.requestURL(range: .month, now: now)?.absoluteString ?? ""
         check("“30 天”的请求日期", monthAddress.contains("begtime=2026-11-06") && monthAddress.contains("endtime=2026-12-08"), monthAddress)
         check("请求地址的其余参数", todayAddress.hasPrefix("https://data.earthquake.cn/datashare/report.shtml?PAGEID=earthquake_subao") && todayAddress.contains("catalog_PAGESIZE=500") && todayAddress.contains("minM=0"), todayAddress)
+    }
+
+    // MARK: 其他机构
+
+    private static func testFDSN() {
+        print("[FDSN 文本格式（EMSC、GFZ、INGV、GeoNet、NRCan）]")
+        let emsc = """
+        #EventID|Time|Latitude|Longitude|Depth/km|Author|Catalog|Contributor|ContributorID|MagType|Magnitude|MagAuthor|EventLocationName
+        20261207_0000152|2026-12-07T13:12:15.62Z|-25.8490|-68.9880|120.0|GFZ|EMSC-RTS|GFZ|2100971|mw|5.0|GFZ|ATACAMA, CHILE
+        20261207_0000148|2026-12-07T12:22:25.99Z|7.1229|126.5945|92.0|EMSC|EMSC-RTS|EMSC|2100964|mb|4.6|EMSC|MINDANAO, PHILIPPINES
+        """
+        let emscList = (try? FDSNProvider.parse(Data(emsc.utf8), source: .emsc)) ?? []
+        check("EMSC：解析出 2 条", emscList.count == 2, "实际 \(emscList.count)")
+        if let first = emscList.first {
+            check("EMSC：UTC 时刻（带小数秒和 Z）", near(first.time.timeIntervalSince1970, 1796649135.62, 0.01), "\(first.time.timeIntervalSince1970)")
+            check("EMSC：经纬度、深度、震级", near(first.latitude, -25.849, 1e-6) && near(first.longitude, -68.988, 1e-6) && first.depthKm == 120 && near(first.magnitude, 5.0, 1e-9))
+            check("EMSC：编号、震级类型、地名", first.id == "emsc:20261207_0000152" && first.magnitudeType == "mw" && first.place == "ATACAMA, CHILE", first.id)
+            check("EMSC：地区取逗号后的部分并统一大小写", RegionClassifier.region(for: first) == "Chile", RegionClassifier.region(for: first))
+        }
+
+        let ingv = """
+        #EventID|Time|Latitude|Longitude|Depth/Km|Author|Catalog|Contributor|ContributorID|MagType|Magnitude|MagAuthor|EventLocationName|EventType
+        48287822|2026-12-06T12:21:42.346000|-9.87891|154.202|74.2|SURVEY-INGV-A||||Mwp|5.6|--|Papua New Guinea [Sea]|earthquake
+        """
+        let ingvList = (try? FDSNProvider.parse(Data(ingv.utf8), source: .ingv)) ?? []
+        check("INGV：列名大小写不同、时刻不带 Z 也能解析", ingvList.count == 1 && near(ingvList.first?.time.timeIntervalSince1970 ?? 0, 1796559702.346, 0.01) && ingvList.first?.depthKm == 74.2)
+        check("INGV：事件类型与事件页面", ingvList.first?.eventType == "天然地震" && ingvList.first?.detailURL?.absoluteString == "https://terremoti.ingv.it/event/48287822")
+
+        let geonet = """
+        #EventID | Time | Latitude | Longitude | Depth/km | Author | Catalog | Contributor | ContributorID | MagType | Magnitude | MagAuthor | EventLocationName | EventType
+        2026p919264|2026-12-07T03:00:27|-18.018|-178.323|571.2|GNS|GNS|GNS|2026p919264|mB|5.0|GNS|2025 km north-east of Cape Reinga|outside of network interest
+        2026p915698|2026-12-05T19:22:32|-32.454|-177.156|33.0|GNS|GNS|GNS|2026p915698|Mw(mB)|4.2|GNS|700 km north-east of Te Araroa|earthquake
+        """
+        let geonetList = (try? FDSNProvider.parse(Data(geonet.utf8), source: .geonet)) ?? []
+        check("GeoNet：列名带空格；不在台网关注范围内的远处地震被跳过", geonetList.count == 1 && geonetList.first?.id == "geonet:2026p915698", "\(geonetList.map(\.id))")
+        check("GeoNet：时刻没有小数秒", near(geonetList.first?.time.timeIntervalSince1970 ?? 0, 1796498552.0, 0.01))
+
+        let nrcan = """
+        #EventID|Time|Latitude|Longitude|Depth/km|MagType|Magnitude|EventLocationName
+        ca2026xztj|2026-12-04T16:59:32.000Z|52.0325|-114.6487|5|MLy|3.39|Suspected industry-related event, 9 km SE of Caroline, AB, felt/Événement lié à l'industrie soupçonné, 9 km SE de Caroline, AB, ressenti
+        """
+        let nrcanList = (try? FDSNProvider.parse(Data(nrcan.utf8), source: .nrcan)) ?? []
+        check("NRCan：列较少也能解析", nrcanList.count == 1 && near(nrcanList.first?.time.timeIntervalSince1970 ?? 0, 1796403572.0, 0.01) && near(nrcanList.first?.magnitude ?? 0, 3.39, 1e-9))
+        check("NRCan：只保留英文地名并标出疑似工业活动", nrcanList.first?.place == "9 km SE of Caroline, AB, felt" && nrcanList.first?.nonNaturalType == "疑似与工业活动有关", nrcanList.first?.place ?? "")
+
+        check("没有记录（空内容）时返回空列表", ((try? FDSNProvider.parse(Data(), source: .gfz)) ?? [sample("x", magnitude: 1)]).isEmpty)
+        check("不是 FDSN 文本时报错", (try? FDSNProvider.parse(Data("<html>error</html>".utf8), source: .gfz)) == nil)
+
+        // 2026-12-06 19:30:00 UTC；“24 小时”的起点再提前一小时。
+        let now = Date(timeIntervalSince1970: 1_796_585_400)
+        let address = FDSNProvider.requestURL(endpoint: "https://geofon.gfz.de/fdsnws/event/1/query", minimumMagnitude: 4.5,
+                                              supportsLimit: true, range: .day, now: now)?.absoluteString ?? ""
+        check("请求地址", address.contains("starttime=2026-12-05T18:30:00") && address.contains("minmagnitude=4.5") && address.contains("format=text") && address.contains("limit=1000"), address)
+        let noLimit = FDSNProvider.requestURL(endpoint: "https://service.geonet.org.nz/fdsnws/event/1/query", minimumMagnitude: 4.0,
+                                              supportsLimit: false, range: .day, now: now)?.absoluteString ?? ""
+        check("不支持 limit 的接口不带这个参数", !noLimit.contains("limit="), noLimit)
+        check("时间解析拒绝不合法的写法", UTCTime.parse("2026-13-40T25:00:00") == nil && UTCTime.parse("昨天") == nil)
+    }
+
+    private static func testOtherAgencies() {
+        print("[澳大利亚 GA、印尼 BMKG、香港天文台]")
+        let ga = """
+        {"type":"FeatureCollection","features":[
+        {"type":"Feature","properties":{"depth":10,"description":"Offshore, 52 km NE of Seaforth, QLD, Australia","epicentral_time":"2026-12-03T12:21:26.969Z","evaluation_mode":"manual","evaluation_status":"reviewed","event_id":"ga2026xwubpf","latitude":-20.5761375427246,"longitude":149.322021484375,"origin_time":"2026-12-03T02:21:26.969Z","preferred_magnitude":5.32864437617711,"preferred_magnitude_type":"MLa05"}},
+        {"type":"Feature","properties":{"depth":5,"description":"Small one","evaluation_mode":"automatic","event_id":"ga2","latitude":-30.0,"longitude":120.0,"origin_time":"2026-12-03T03:00:00.000Z","preferred_magnitude":2.1,"preferred_magnitude_type":"ML"}},
+        {"type":"Feature","properties":{"depth":5,"description":"No magnitude","event_id":"ga3","latitude":-30.0,"longitude":120.0,"origin_time":"2026-12-03T04:00:00.000Z","preferred_magnitude":null}}
+        ]}
+        """
+        let gaList = (try? GAProvider.parse(Data(ga.utf8))) ?? []
+        check("GA：只保留有震级且达到下限的记录", gaList.count == 1, "实际 \(gaList.count)")
+        if let first = gaList.first {
+            check("GA：使用 UTC 的 origin_time，而不是当地时间", near(first.time.timeIntervalSince1970, 1796264486.969, 0.01), "\(first.time.timeIntervalSince1970)")
+            check("GA：震级保留一位小数、测定类型、地区", near(first.magnitude, 5.3, 1e-9) && first.status == .reviewed && RegionClassifier.region(for: first) == "Australia")
+        }
+
+        let bmkg = """
+        {"Infogempa":{"gempa":[{"Tanggal":"07 Des 2026","Jam":"00:33:58 WIB","DateTime":"2026-12-06T17:33:58+00:00","Coordinates":"-10.36,122.57","Lintang":"10.36 LS","Bujur":"122.57 BT","Magnitude":"5.3","Kedalaman":"28 km","Wilayah":"74 km BaratLaut ROTENDAO-NTT","Potensi":"Tidak berpotensi tsunami"}]}}
+        """
+        let bmkgList = (try? BMKGProvider.parse(Data(bmkg.utf8))) ?? []
+        check("BMKG：解析出 1 条", bmkgList.count == 1)
+        if let first = bmkgList.first {
+            check("BMKG：时刻、经纬度、深度、震级", near(first.time.timeIntervalSince1970, 1796578438.0, 0.01) && near(first.latitude, -10.36, 1e-9) && near(first.longitude, 122.57, 1e-9) && first.depthKm == 28 && near(first.magnitude, 5.3, 1e-9))
+            check("BMKG：地名改写成中文语序并保留原文", first.place == "ROTENDAO-NTT 西北方向 74 公里" && first.originalPlace == "74 km BaratLaut ROTENDAO-NTT", first.place)
+        }
+        check("BMKG：认不出的地名原样保留", BMKGProvider.localizedPlace("Laut Banda") == "Laut Banda")
+
+        let hko = """
+        {"lat":-56.13,"lon":-124.28,"mag":6.1,"region":"东太平洋海隆南部","ptime":"2026-12-05T13:49:00+08:00","updateTime":"2026-12-05T14:15:00+08:00"}
+        """
+        let hkoList = (try? HKOProvider.parse(Data(hko.utf8))) ?? []
+        check("香港天文台：解析出 1 条，时刻按 +08:00 换算", hkoList.count == 1 && near(hkoList.first?.time.timeIntervalSince1970 ?? 0, 1796449740.0, 0.01))
+        check("香港天文台：中文地名，没有深度", hkoList.first?.place == "东太平洋海隆南部" && hkoList.first?.depthKm == nil)
+        check("香港天文台：没有速报（空对象）时返回空列表", ((try? HKOProvider.parse(Data("{}".utf8))) ?? [sample("x", magnitude: 1)]).isEmpty)
+        check("每个来源都有对应的取数方式", QuakeSource.allCases.allSatisfy { ProviderFactory.provider(for: $0).source == $0 })
+        check("来源选择的保存与读取", SourceSelection.parse("gfz, cenc,不存在") == [.cenc, .gfz] && SourceSelection.format([.gfz, .cenc]) == "cenc,gfz")
+        check("默认启用四个全球来源", SourceSelection.parse(PrefDefault.enabledSources) == [.cenc, .usgs, .emsc, .gfz])
+    }
+
+    private static func testMerger() {
+        print("[多个来源的合并]")
+        let base = Date(timeIntervalSince1970: 1_796_585_191)
+        let records = [
+            sample("cenc:1", source: .cenc, magnitude: 4.2, latitude: 43.32, longitude: 90.73, place: "新疆吐鲁番市鄯善县", time: base),
+            sample("usgs:1", source: .usgs, magnitude: 4.4, latitude: 43.40, longitude: 90.60, place: "x", time: base.addingTimeInterval(6)),
+            sample("usgs:2", source: .usgs, magnitude: 4.5, latitude: 43.30, longitude: 90.70, place: "y", time: base.addingTimeInterval(20)),
+            sample("emsc:1", source: .emsc, magnitude: 4.3, latitude: 43.30, longitude: 90.80, place: "z", time: base.addingTimeInterval(3)),
+            sample("gfz:1", source: .gfz, magnitude: 4.3, latitude: 30.00, longitude: 103.00, place: "far", time: base.addingTimeInterval(5)),
+        ]
+        let merged = QuakeMerger.merge(records.shuffled())
+        check("合并成 3 次地震", merged.count == 3, "实际 \(merged.count)")
+        check("按时间从新到旧排列", merged.map(\.id) == ["usgs:2", "gfz:1", "cenc:1"], "\(merged.map(\.id))")
+        if let main = merged.first(where: { $0.id == "cenc:1" }) {
+            check("主记录取优先级最高的机构，其余挂在下面", main.source == .cenc && main.alternates.map(\.id) == ["usgs:1", "emsc:1"], "\(main.alternates.map(\.id))")
+            check("同一机构的两条记录不合并，时刻更接近的那条配上", !main.alternates.contains { $0.id == "usgs:2" })
+            check("来源标注与震级范围", main.sourceTag == "中国地震台网 +2" && main.magnitudeSpread == 4.2...4.4, main.sourceTag)
+            check("各机构结果里主记录在最前", main.allSolutions.map(\.id) == ["cenc:1", "usgs:1", "emsc:1"] && main.allSolutions.allSatisfy { $0.alternates.isEmpty })
+        } else {
+            check("找到合并后的主记录", false)
+        }
+        let apart = [
+            sample("a", source: .usgs, magnitude: 5.0, time: base),
+            sample("b", source: .emsc, magnitude: 5.0, time: base.addingTimeInterval(120)),
+            sample("c", source: .gfz, magnitude: 7.0, time: base.addingTimeInterval(2)),
+        ]
+        check("时刻相差太多或震级相差太大时不合并", QuakeMerger.merge(apart).count == 3)
+        check("只有一个来源时原样返回", QuakeMerger.merge([records[0]]).first?.alternates.isEmpty == true)
     }
 
     private static func testUSGS() {
@@ -338,6 +467,17 @@ enum SelfTest {
         check("无效地址", AIConfig(baseURL: "localhost:11434", model: "m", apiKey: "").endpoint("/models") == nil)
         let block = AnalysisPrompt.dataBlock(quakes: [sample("1", magnitude: 5.5, place: "测试地点")], rangeLabel: "今日", sourceName: "测试", home: nil, includeDistance: true)
         check("给模型的数据不含位置距离（未设置位置时）", block.contains("5.5 级") && !block.contains("距用户所在位置"))
+        check("数据开头给出统计结果", block.contains("共有 1 次地震记录") && block.contains("5.0–5.9 1 次") && block.contains("国内地震：0 次"))
+        let many = (0..<60).map { sample("m\($0)", source: .usgs, magnitude: 4.0 + Double($0) / 100.0, place: "P\($0)") }
+        let manyBlock = AnalysisPrompt.dataBlock(quakes: many, rangeLabel: "今日", sourceName: "测试", home: nil, includeDistance: false)
+        let listedRows = manyBlock.split(separator: "\n").filter { $0.contains(" | ") && !$0.hasPrefix("每行格式") }.count
+        check("记录太多时只列出震级最大的 40 条", listedRows == 40 && manyBlock.contains("P59") && !manyBlock.contains("P0 |"), "列出 \(listedRows) 条")
+        var mergedSample = sample("p", source: .cenc, magnitude: 5.0, place: "新疆某地")
+        mergedSample.alternates = [sample("q", source: .usgs, magnitude: 5.2)]
+        let mergedBlock = AnalysisPrompt.dataBlock(quakes: [mergedSample], rangeLabel: "今日", sourceName: "测试", home: nil, includeDistance: false)
+        check("合并后的记录带上其他机构的震级", mergedBlock.contains("中国地震台网（USGS 5.2）") && mergedBlock.contains("国内地震：1 次"), mergedBlock)
+        check("解读请求里写明这次地震", AnalysisPrompt.insightRequest(for: mergedSample).contains("新疆某地") && AnalysisPrompt.insightRequest(for: mergedSample).contains("USGS 5.2 级"))
+        check("系统提示带上数据", AnalysisPrompt.systemTurn(data: "DATA").role == .system && AnalysisPrompt.systemTurn(data: "DATA").content.hasSuffix("DATA"))
     }
 
     // MARK: 地名库
@@ -412,22 +552,52 @@ enum SelfTest {
 
     private static func liveChecks() async {
         print("[联网检查：只报告结果]")
-        do {
-            let list = try await USGSProvider().fetch(range: .day).quakes
-            print("  USGS：成功，\(list.count) 条。最新一条：\(list.first.map { "\(Fmt.magnitude($0.magnitude)) 级 \($0.place)" } ?? "无")")
-        } catch {
-            print("  USGS：失败，\(Network.describe(error))")
-        }
-        do {
-            let result = try await CENCProvider().fetch(range: .week)
-            let list = result.quakes
-            print("  中国地震台网速报目录：成功，最近 7 天取回 \(list.count) 条。")
-            for quake in list.prefix(5) {
-                print("    \(Fmt.fullTime.string(from: quake.time))  \(Fmt.magnitude(quake.magnitude)) 级  \(quake.place)  深 \(Fmt.depth(quake.depthKm))  \(quake.eventType ?? "")")
+        var all: [Earthquake] = []
+        for source in QuakeSource.allCases {
+            do {
+                let result = try await ProviderFactory.provider(for: source).fetch(range: .day)
+                all.append(contentsOf: result.quakes)
+                let latest = result.quakes.first.map { "\(Fmt.fullTime.string(from: $0.time)) \(Fmt.magnitude($0.magnitude)) 级 \($0.place)" } ?? "无"
+                print("  \(source.shortName)：成功，\(result.quakes.count) 条。最新一条：\(latest)")
+                if let note = result.note { print("    提示：\(note)") }
+            } catch {
+                print("  \(source.shortName)：失败，\(Network.describe(error))")
             }
-            if let note = result.note { print("    提示：\(note)") }
+        }
+        let cutoff = Date().addingTimeInterval(-86_400)
+        let recent = all.filter { $0.time >= cutoff }
+        let merged = QuakeMerger.merge(recent)
+        let shared = merged.filter { !$0.alternates.isEmpty }
+        print("  最近 24 小时：各来源共 \(recent.count) 条记录，合并后 \(merged.count) 次地震，其中 \(shared.count) 次有多家机构的结果。")
+        for quake in shared.prefix(3) {
+            let detail = quake.allSolutions.map { "\($0.source.shortName) \(Fmt.magnitude($0.magnitude))" }.joined(separator: "，")
+            print("    \(Fmt.fullTime.string(from: quake.time)) \(quake.place)：\(detail)")
+        }
+
+        // 本机 11434 端口上如果有兼容 OpenAI 格式的模型服务（例如 Ollama），顺便检查能否连上。
+        // 自动构建时会启动一个模拟服务，并设置 QUAKEGLASS_EXPECT_AI=1 要求这一项必须通过。
+        let expectAI = ProcessInfo.processInfo.environment["QUAKEGLASS_EXPECT_AI"] == "1"
+        var config = AIConfig(baseURL: PrefDefault.aiBaseURL, model: "", apiKey: "")
+        do {
+            let models = try await AIClient.listModels(config: config)
+            print("  本机模型接口：可以连接，模型 \(models.prefix(5).joined(separator: "、"))")
+            if let first = models.first {
+                config.model = first
+                var answer = ""
+                let turns = [AnalysisPrompt.systemTurn(data: "（没有记录）"), ChatTurn(role: .user, content: "请只回答两个字：收到")]
+                for try await piece in AIClient.streamChat(config: config, turns: turns) {
+                    answer += piece
+                    if answer.count > 400 { break }
+                }
+                let visible = AnalysisPrompt.visibleText(from: answer)
+                print("  本机模型接口：流式回答正常，内容开头：\(visible.prefix(60))")
+                if expectAI { check("本机模型接口：流式回答不为空", !visible.isEmpty) }
+            } else if expectAI {
+                check("本机模型接口：模型列表不为空", false)
+            }
         } catch {
-            print("  中国地震台网速报目录：失败，\(Network.describe(error))")
+            print("  本机模型接口：没有连上（\(AIClient.describe(error, config: config))）。没有运行 Ollama 时这是正常的。")
+            if expectAI { check("本机模型接口：可以连接", false) }
         }
     }
 }

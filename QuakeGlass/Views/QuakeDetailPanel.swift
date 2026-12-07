@@ -8,6 +8,8 @@ struct QuakeDetailPanel: View {
     let onAnalyze: () -> Void
     let onClose: () -> Void
 
+    @Environment(AssistantStore.self) private var assistant
+
     /// 离震中最近的县级行政区（按内置地名库的中心点计算）。
     @State private var hintText: String?
     /// 按经纬度联网反查到的所在地。
@@ -57,7 +59,13 @@ struct QuakeDetailPanel: View {
             }
             Divider().opacity(0.5)
             parameterRows
+            if !quake.alternates.isEmpty {
+                agencyComparison
+            }
             locationRows
+            if let insight = assistant.insights[quake.id] {
+                insightCard(insight)
+            }
             Divider().opacity(0.5)
             actions
             footnote
@@ -116,6 +124,61 @@ struct QuakeDetailPanel: View {
             }
             InfoRow(label: "数据来源", value: quake.source.fullName)
         }
+    }
+
+    /// 各机构对同一次地震的测定结果。第一行是主记录（上面各项参数用的就是它）。
+    private var agencyComparison: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("各机构测定结果")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if let spread = quake.magnitudeSpread {
+                    Text("震级 \(Fmt.magnitude(spread.lowerBound))–\(Fmt.magnitude(spread.upperBound))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 5) {
+                ForEach(quake.allSolutions) { solution in
+                    GridRow {
+                        Text(solution.source.shortName)
+                            .fontWeight(solution.id == quake.id ? .semibold : .regular)
+                        Text("\(Fmt.magnitude(solution.magnitude))\(solution.magnitudeType.map { " \($0)" } ?? "")")
+                            .monospacedDigit()
+                        Text(solution.depthKm == nil ? "深度未提供" : "深 \(Fmt.depth(solution.depthKm))")
+                            .monospacedDigit()
+                        Text(Fmt.secondsClock.string(from: solution.time))
+                            .monospacedDigit()
+                            .gridColumnAlignment(.trailing)
+                    }
+                }
+            }
+            .font(.caption)
+            Text("各机构使用的台站、方法和震级类型不同，结果略有出入是正常的。")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    /// 模型对这次地震的解读（主动服务生成，或用户点“智能解读”后生成）。
+    private func insightCard(_ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("智能解读（模型生成，可能有误）", systemImage: "sparkles")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(text)
+                .font(.callout)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     /// 由本应用根据经纬度计算或查询出来的内容。

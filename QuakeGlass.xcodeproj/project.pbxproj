@@ -11,9 +11,11 @@
 		0D7FA931D4EF764D0748E83C /* SelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 738577CE65C6C518F3E551E5 /* SelfTest.swift */; };
 		E6C66D357E633E7BF4D9B38C /* Earthquake.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2272F2C6D0E588BF79E5A15B /* Earthquake.swift */; };
 		F002F5273200A5A9FEA53741 /* Prefs.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8DDBB999CA246C16D6DECBC /* Prefs.swift */; };
+		68BF35E564AC1F074A074534 /* QuakeMerger.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF7813F6D0D6FACD53F42907 /* QuakeMerger.swift */; };
 		0559AF4696B5CF9211E4B547 /* QuakeStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDF10E6A057E6FCDE274CC9A /* QuakeStats.swift */; };
 		FCAF652EF3B5D9D197C5B4F0 /* Region.swift in Sources */ = {isa = PBXBuildFile; fileRef = 125B322E1691043423B5B5A3 /* Region.swift */; };
 		6EA5F954D5C84D68C1334C8B /* AIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B04CFE51B5B5A368FE0D51F9 /* AIClient.swift */; };
+		F3DA8ABF0A814E2C555ED746 /* AssistantStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5D872696118F67C1B3C0392 /* AssistantStore.swift */; };
 		7A4F36790A02A1AB5F57F3C6 /* Formatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1E5B5114AC7D59C5C8DB5C2 /* Formatting.swift */; };
 		112F5ACA882E6F02838C2BE8 /* Geo.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5EAA0DB567DD3D2E266F083 /* Geo.swift */; };
 		BA4C4EB4F32F94266AC08296 /* Notifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C563D222470D6FEAC3AB7E1 /* Notifier.swift */; };
@@ -21,7 +23,7 @@
 		10A4CF6A600799DF65EDF633 /* PlaceDirectory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3288989D3A88BD0A9B8DE35F /* PlaceDirectory.swift */; };
 		5E5AB4CA0B4308F9B40528C6 /* Providers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D3302ED4FFC2745A8FEF501 /* Providers.swift */; };
 		7652186CE827155FCAD9DAF0 /* QuakeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D51C6003F6599E242811E8 /* QuakeStore.swift */; };
-		4473860B0384B18FE5A2DF58 /* AnalysisView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C77B8A6CA89CE467ABFBEC49 /* AnalysisView.swift */; };
+		3FF39AED7F550403F74CB195 /* AssistantView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96909DB4D5D336BF93D78F90 /* AssistantView.swift */; };
 		91F987D4FDFA710C8DCCEB89 /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90109D2B25C1BC267DC1AA4A /* Components.swift */; };
 		724B67D4F76D0D9EED0E02BE /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F89C91AE49A73FE88202439C /* ContentView.swift */; };
 		31429089D99CD0B8D8BCFCE0 /* InsightsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 926F7B44E1820AD737798C8D /* InsightsView.swift */; };
@@ -42,9 +44,11 @@
 		738577CE65C6C518F3E551E5 /* SelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfTest.swift; sourceTree = "<group>"; };
 		2272F2C6D0E588BF79E5A15B /* Earthquake.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Earthquake.swift; sourceTree = "<group>"; };
 		E8DDBB999CA246C16D6DECBC /* Prefs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Prefs.swift; sourceTree = "<group>"; };
+		CF7813F6D0D6FACD53F42907 /* QuakeMerger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuakeMerger.swift; sourceTree = "<group>"; };
 		DDF10E6A057E6FCDE274CC9A /* QuakeStats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuakeStats.swift; sourceTree = "<group>"; };
 		125B322E1691043423B5B5A3 /* Region.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Region.swift; sourceTree = "<group>"; };
 		B04CFE51B5B5A368FE0D51F9 /* AIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIClient.swift; sourceTree = "<group>"; };
+		A5D872696118F67C1B3C0392 /* AssistantStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantStore.swift; sourceTree = "<group>"; };
 		A1E5B5114AC7D59C5C8DB5C2 /* Formatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Formatting.swift; sourceTree = "<group>"; };
 		D5EAA0DB567DD3D2E266F083 /* Geo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Geo.swift; sourceTree = "<group>"; };
 		6C563D222470D6FEAC3AB7E1 /* Notifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifier.swift; sourceTree = "<group>"; };
@@ -52,7 +56,7 @@
 		3288989D3A88BD0A9B8DE35F /* PlaceDirectory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaceDirectory.swift; sourceTree = "<group>"; };
 		3D3302ED4FFC2745A8FEF501 /* Providers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Providers.swift; sourceTree = "<group>"; };
 		E1D51C6003F6599E242811E8 /* QuakeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuakeStore.swift; sourceTree = "<group>"; };
-		C77B8A6CA89CE467ABFBEC49 /* AnalysisView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalysisView.swift; sourceTree = "<group>"; };
+		96909DB4D5D336BF93D78F90 /* AssistantView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantView.swift; sourceTree = "<group>"; };
 		90109D2B25C1BC267DC1AA4A /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
 		F89C91AE49A73FE88202439C /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		926F7B44E1820AD737798C8D /* InsightsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsightsView.swift; sourceTree = "<group>"; };
@@ -125,6 +129,7 @@
 			children = (
 				2272F2C6D0E588BF79E5A15B /* Earthquake.swift */,
 				E8DDBB999CA246C16D6DECBC /* Prefs.swift */,
+				CF7813F6D0D6FACD53F42907 /* QuakeMerger.swift */,
 				DDF10E6A057E6FCDE274CC9A /* QuakeStats.swift */,
 				125B322E1691043423B5B5A3 /* Region.swift */,
 			);
@@ -144,6 +149,7 @@
 			isa = PBXGroup;
 			children = (
 				B04CFE51B5B5A368FE0D51F9 /* AIClient.swift */,
+				A5D872696118F67C1B3C0392 /* AssistantStore.swift */,
 				A1E5B5114AC7D59C5C8DB5C2 /* Formatting.swift */,
 				D5EAA0DB567DD3D2E266F083 /* Geo.swift */,
 				6C563D222470D6FEAC3AB7E1 /* Notifier.swift */,
@@ -158,7 +164,7 @@
 		609CAC63B3A633351910C996 /* Views */ = {
 			isa = PBXGroup;
 			children = (
-				C77B8A6CA89CE467ABFBEC49 /* AnalysisView.swift */,
+				96909DB4D5D336BF93D78F90 /* AssistantView.swift */,
 				90109D2B25C1BC267DC1AA4A /* Components.swift */,
 				F89C91AE49A73FE88202439C /* ContentView.swift */,
 				926F7B44E1820AD737798C8D /* InsightsView.swift */,
@@ -247,9 +253,11 @@
 				0D7FA931D4EF764D0748E83C /* SelfTest.swift in Sources */,
 				E6C66D357E633E7BF4D9B38C /* Earthquake.swift in Sources */,
 				F002F5273200A5A9FEA53741 /* Prefs.swift in Sources */,
+				68BF35E564AC1F074A074534 /* QuakeMerger.swift in Sources */,
 				0559AF4696B5CF9211E4B547 /* QuakeStats.swift in Sources */,
 				FCAF652EF3B5D9D197C5B4F0 /* Region.swift in Sources */,
 				6EA5F954D5C84D68C1334C8B /* AIClient.swift in Sources */,
+				F3DA8ABF0A814E2C555ED746 /* AssistantStore.swift in Sources */,
 				7A4F36790A02A1AB5F57F3C6 /* Formatting.swift in Sources */,
 				112F5ACA882E6F02838C2BE8 /* Geo.swift in Sources */,
 				BA4C4EB4F32F94266AC08296 /* Notifier.swift in Sources */,
@@ -257,7 +265,7 @@
 				10A4CF6A600799DF65EDF633 /* PlaceDirectory.swift in Sources */,
 				5E5AB4CA0B4308F9B40528C6 /* Providers.swift in Sources */,
 				7652186CE827155FCAD9DAF0 /* QuakeStore.swift in Sources */,
-				4473860B0384B18FE5A2DF58 /* AnalysisView.swift in Sources */,
+				3FF39AED7F550403F74CB195 /* AssistantView.swift in Sources */,
 				91F987D4FDFA710C8DCCEB89 /* Components.swift in Sources */,
 				724B67D4F76D0D9EED0E02BE /* ContentView.swift in Sources */,
 				31429089D99CD0B8D8BCFCE0 /* InsightsView.swift in Sources */,
@@ -326,7 +334,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -335,7 +343,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = local.zhenji.QuakeGlass;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -353,7 +361,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -362,7 +370,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = local.zhenji.QuakeGlass;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";

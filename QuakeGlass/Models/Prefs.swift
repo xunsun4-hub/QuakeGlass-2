@@ -3,7 +3,8 @@ import CoreLocation
 
 /// UserDefaults 键名。界面用 @AppStorage 读写，后台逻辑用 UserDefaults 直接读取，两边共用这些键。
 enum PrefKey {
-    static let sourceMode = "sourceMode"
+    /// 启用的数据来源，用逗号分隔的来源代号，例如 "cenc,usgs,emsc,gfz"。
+    static let enabledSources = "enabledSources"
     static let timeRange = "timeRange"
     static let listMode = "listMode"
     static let minMagnitudeShown = "minMagnitudeShown"
@@ -33,11 +34,17 @@ enum PrefKey {
     static let aiBaseURL = "aiBaseURL"
     static let aiModel = "aiModel"
     static let aiIncludeDistance = "aiIncludeDistance"
+    /// 主动服务：自动生成每日简报、自动解读触发提醒的新地震。
+    static let aiProactive = "aiProactive"
+    /// 接口不在本机时，是否也允许主动调用（会自动把列表数据发给该接口）。
+    static let aiProactiveRemote = "aiProactiveRemote"
+    /// 自动解读完成后是否再发一条通知。
+    static let aiProactiveNotify = "aiProactiveNotify"
 }
 
 /// 默认值集中放在这里，保证 @AppStorage 的默认值和后台读取到的默认值一致。
 enum PrefDefault {
-    static let sourceMode = SourceMode.auto
+    static let enabledSources = "cenc,usgs,emsc,gfz"
     static let timeRange = TimeRange.today
     static let listMode = ListMode.time
     static let minMagnitudeShown = 0.0
@@ -62,11 +69,14 @@ enum PrefDefault {
     static let aiBaseURL = "http://localhost:11434/v1"
     static let aiModel = ""
     static let aiIncludeDistance = false
+    static let aiProactive = true
+    static let aiProactiveRemote = false
+    static let aiProactiveNotify = true
 
     /// 在启动时调用一次。
     static func register(in defaults: UserDefaults = .standard) {
         defaults.register(defaults: [
-            PrefKey.sourceMode: sourceMode.rawValue,
+            PrefKey.enabledSources: enabledSources,
             PrefKey.timeRange: timeRange.rawValue,
             PrefKey.listMode: listMode.rawValue,
             PrefKey.minMagnitudeShown: minMagnitudeShown,
@@ -88,33 +98,32 @@ enum PrefDefault {
             PrefKey.aiBaseURL: aiBaseURL,
             PrefKey.aiModel: aiModel,
             PrefKey.aiIncludeDistance: aiIncludeDistance,
+            PrefKey.aiProactive: aiProactive,
+            PrefKey.aiProactiveRemote: aiProactiveRemote,
+            PrefKey.aiProactiveNotify: aiProactiveNotify,
         ])
     }
 }
 
-/// 数据源选择方式。
-enum SourceMode: String, CaseIterable, Identifiable, Sendable {
-    case auto
-    case cenc
-    case usgs
-
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .auto: return "自动（优先中国地震台网）"
-        case .cenc: return "中国地震台网速报目录"
-        case .usgs: return "USGS（全球 4.5 级及以上）"
-        }
+/// 启用了哪些数据来源。保存为逗号分隔的来源代号。
+enum SourceSelection {
+    /// 把保存的文字解析成来源列表，按固定的优先顺序排列；一个都认不出时返回空列表。
+    static func parse(_ raw: String) -> [QuakeSource] {
+        let names = Set(raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
+        return QuakeSource.allCases.filter { names.contains($0.rawValue) }
     }
 
-    /// 依次尝试的数据源。
-    var order: [QuakeSource] {
-        switch self {
-        case .auto: return [.cenc, .usgs]
-        case .cenc: return [.cenc]
-        case .usgs: return [.usgs]
-        }
+    static func format(_ sources: [QuakeSource]) -> String {
+        QuakeSource.allCases.filter { sources.contains($0) }.map(\.rawValue).joined(separator: ",")
+    }
+
+    static func current(from defaults: UserDefaults = .standard) -> [QuakeSource] {
+        parse(defaults.string(forKey: PrefKey.enabledSources) ?? PrefDefault.enabledSources)
+    }
+
+    /// 写给用户看的来源说明，例如“中国地震台网、USGS、EMSC”。
+    static func summary(_ sources: [QuakeSource]) -> String {
+        sources.isEmpty ? "—" : sources.map(\.shortName).joined(separator: "、")
     }
 }
 

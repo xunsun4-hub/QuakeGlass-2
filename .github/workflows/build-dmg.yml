@@ -6,9 +6,6 @@ on:
       - main
       - "claude/**"
       - "!claude/quakeglass-build"
-    paths-ignore:
-      - "tools/probe/**"
-      - ".github/workflows/probe.yml"
   workflow_dispatch:
 
 # contents: write 只用于最后一步，把打包结果放到 claude/quakeglass-build 分支。
@@ -36,7 +33,15 @@ jobs:
           swift --version
           uname -m
 
+      - name: 启动模拟的本机模型服务（用于检查智能分析的联网部分）
+        run: |
+          nohup python3 tools/mock_ai_server.py > build-mock-ai.log 2>&1 &
+          sleep 2
+          curl -sS -m 10 http://127.0.0.1:11434/v1/models
+
       - name: 编译、自检、打包
+        env:
+          QUAKEGLASS_EXPECT_AI: "1"
         run: bash scripts/build_dmg.sh
 
       - name: 数据源连通性检查（只报告，不影响结果）
@@ -54,7 +59,6 @@ jobs:
             rm -f /tmp/body.bin
           }
           check "https://data.earthquake.cn/datashare/report.shtml?PAGEID=earthquake_subao&minM=0&catalog_PAGESIZE=500"
-          check "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_day.geojson"
 
       - name: 启动检查（运行 30 秒，确认没有闪退）并截图
         if: success()
@@ -83,13 +87,18 @@ jobs:
         continue-on-error: true
         run: |
           APP="build/DerivedData/Build/Products/Release/QuakeGlass.app"
-          for NAME in detail insights analysis search settings; do
+          for NAME in detail insights analysis chat search settings; do
             open -n "$APP" --args --demo "$NAME"
             sleep 17
             screencapture -x "build/screenshot-$NAME.png" || true
             pkill -x QuakeGlass || true
             sleep 2
           done
+          # 连着模拟的模型服务实际问一个问题，并让主动服务生成一份简报。
+          open -n "$APP" --args --demo live -aiModel mock-model
+          sleep 22
+          screencapture -x "build/screenshot-live.png" || true
+          pkill -x QuakeGlass || true
 
       - name: 上传 DMG
         if: always()

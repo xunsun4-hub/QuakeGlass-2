@@ -29,18 +29,61 @@ struct SettingsView: View {
 private struct DataSettingsTab: View {
     @Environment(QuakeStore.self) private var store
 
-    @AppStorage(PrefKey.sourceMode) private var sourceMode: SourceMode = PrefDefault.sourceMode
+    @AppStorage(PrefKey.enabledSources) private var enabledSources: String = PrefDefault.enabledSources
     @AppStorage(PrefKey.refreshSeconds) private var refreshSeconds: Double = PrefDefault.refreshSeconds
     @AppStorage(PrefKey.showMenuBarExtra) private var showMenuBarExtra: Bool = PrefDefault.showMenuBarExtra
+
+    private var globalSources: [QuakeSource] { QuakeSource.allCases.filter(\.isGlobal) }
+    private var regionalSources: [QuakeSource] { QuakeSource.allCases.filter { !$0.isGlobal } }
+
+    /// 某个来源是否启用（读写保存在设置里的那一串来源代号）。
+    private func isEnabled(_ source: QuakeSource) -> Binding<Bool> {
+        Binding(
+            get: { SourceSelection.parse(enabledSources).contains(source) },
+            set: { isOn in
+                var current = SourceSelection.parse(enabledSources)
+                current.removeAll { $0 == source }
+                if isOn { current.append(source) }
+                enabledSources = SourceSelection.format(current)
+            }
+        )
+    }
+
+    private func sourceToggle(_ source: QuakeSource) -> some View {
+        Toggle(isOn: isEnabled(source)) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(source.fullName)
+                Text(source.coverage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
 
     var body: some View {
         Form {
             Section {
-                Picker("数据来源", selection: $sourceMode) {
-                    ForEach(SourceMode.allCases) { mode in
-                        Text(mode.label).tag(mode)
-                    }
+                ForEach(globalSources) { source in
+                    sourceToggle(source)
                 }
+            } header: {
+                Text("数据来源：全球")
+            } footer: {
+                Text("可以同时启用多个来源。同一次地震被多家机构报告时会合并成一条：列表和地图使用排在最前面的机构给出的参数，详情里可以对比各家的结果。是否为同一次地震，按发震时刻、震中位置和震级是否接近来判断，极少数情况下可能合并错或没合并上。")
+            }
+
+            Section {
+                ForEach(regionalSources) { source in
+                    sourceToggle(source)
+                }
+            } header: {
+                Text("数据来源：区域机构")
+            } footer: {
+                Text("区域机构每 3 分钟取一次。所有来源给出的都是震后发布的测定结果，不是地震预警；一次地震要等机构测定完成后才会出现，其中《中国地震台网速报目录》的页面注明“不定期更新”，可能比发震时刻晚十几分钟甚至更久。")
+            }
+
+            Section("刷新") {
                 Picker("刷新间隔", selection: $refreshSeconds) {
                     Text("1 分钟").tag(60.0)
                     Text("2 分钟").tag(120.0)
@@ -48,20 +91,21 @@ private struct DataSettingsTab: View {
                     Text("10 分钟").tag(600.0)
                 }
                 LabeledContent("当前状态", value: store.statusLine)
+                if !store.activeSources.isEmpty {
+                    LabeledContent("这次取到数据的来源", value: store.sourceSummary)
+                }
                 if let note = store.fallbackNote {
                     Text(note)
                         .font(.caption)
                         .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if let error = store.errorMessage {
                     Text("最近一次刷新失败：\(error)")
                         .font(.caption)
                         .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-            } header: {
-                Text("数据")
-            } footer: {
-                Text("“自动”会先取《中国地震台网速报目录》（中国地震台网中心产出，在国家地震科学数据中心网站发布；中文地名，按该页面的说明收录国内 3.0 级和全球 5.5 级的地震），取不到时改用美国地质调查局（USGS）的全球 4.5 级及以上数据，并在主窗口底部说明。速报目录的页面注明“不定期更新”，新地震出现在目录里可能比发震时刻晚十几分钟甚至更久；USGS 的汇总数据每分钟更新一次，但一次地震同样要等测定完成后才会出现。刷新间隔最短为 1 分钟，新的间隔在下一次刷新之后生效。")
             }
 
             Section("菜单栏") {
@@ -69,8 +113,8 @@ private struct DataSettingsTab: View {
             }
         }
         .formStyle(.grouped)
-        .onChange(of: sourceMode) {
-            Task { await store.refresh() }
+        .onChange(of: enabledSources) {
+            Task { await store.refresh(force: true) }
         }
     }
 }
@@ -277,6 +321,9 @@ private struct LocationSettingsTab: View {
 private struct AnalysisSettingsTab: View {
     @AppStorage(PrefKey.aiBaseURL) private var baseURL: String = PrefDefault.aiBaseURL
     @AppStorage(PrefKey.aiModel) private var model: String = PrefDefault.aiModel
+    @AppStorage(PrefKey.aiProactive) private var proactive: Bool = PrefDefault.aiProactive
+    @AppStorage(PrefKey.aiProactiveNotify) private var proactiveNotify: Bool = PrefDefault.aiProactiveNotify
+    @AppStorage(PrefKey.aiProactiveRemote) private var proactiveRemote: Bool = PrefDefault.aiProactiveRemote
 
     @State private var apiKey = ""
     @State private var models: [String] = []
@@ -341,6 +388,17 @@ private struct AnalysisSettingsTab: View {
             } footer: {
                 Text("模型只用来解读和归纳应用里已有的地震数据。它的回答可能出错，不是官方信息，也不能预测地震。接口在本机时，数据不会离开这台电脑；接口在别处时，当前列表里的地震数据和你的问题会发送给对方。")
             }
+            Section {
+                Toggle("主动服务", isOn: $proactive)
+                Toggle("解读完成后再发一条通知", isOn: $proactiveNotify)
+                    .disabled(!proactive)
+                Toggle("接口不在本机时也主动调用", isOn: $proactiveRemote)
+                    .disabled(!proactive)
+            } header: {
+                Text("主动服务")
+            } footer: {
+                Text("打开后，应用会在你没有提问的情况下自己调用模型：每天第一次取到数据后生成一份当日简报；有新地震触发提醒时，自动生成一段解读，显示在对话窗口和这次地震的详情里。默认只在接口位于本机（地址是 localhost，例如 Ollama）时才这样做，数据不离开这台电脑。打开最后一项后，应用会自动把当前列表数据发给你填写的远程接口，可能产生费用。主动生成的内容同样可能有误，请以发布机构的信息为准。")
+            }
         }
         .formStyle(.grouped)
         .task {
@@ -403,7 +461,7 @@ private struct AboutTab: View {
             .font(.callout)
 
             Section("数据与许可") {
-                Text("地震数据：《中国地震台网速报目录》（中国地震台网中心产出，国家地震科学数据中心 data.earthquake.cn 发布）；美国地质调查局（USGS）Earthquake Hazards Program。震级、位置等参数以发布机构为准。")
+                Text("地震数据来自你在“数据”页启用的机构：\(QuakeSource.allCases.map(\.fullName).joined(separator: "、"))。其中《中国地震台网速报目录》由中国地震台网中心产出，在国家地震科学数据中心（data.earthquake.cn）发布。震级、位置等参数以发布机构为准。")
                 Text("国内行政区划名称与坐标：AreaCity-JsSpider-StatsGov（MIT 许可），坐标取自高德开放平台并换算为 WGS-84。海外城市坐标：GeoNames（CC BY 4.0）。")
                 Text("地图、联网地点查找和所在地查询由 Apple 地图提供；在中国大陆，其地图数据来自高德。")
             }

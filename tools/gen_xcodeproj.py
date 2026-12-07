@@ -18,8 +18,8 @@ PROJECT_DIR = os.path.join(ROOT, f"{APP}.xcodeproj")
 
 BUNDLE_ID = "local.zhenji.QuakeGlass"
 DEPLOYMENT_TARGET = "26.0"
-MARKETING_VERSION = "1.0"
-BUILD_NUMBER = "1"
+MARKETING_VERSION = "1.1"
+BUILD_NUMBER = "2"
 
 
 def uid(*parts):

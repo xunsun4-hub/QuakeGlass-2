@@ -106,6 +106,18 @@ enum AIError: LocalizedError {
 }
 
 /// OpenAI 兼容接口的最小客户端：列出模型、流式对话。
+/// 对话里的一段：系统提示、用户的话或模型的回答。
+struct ChatTurn: Sendable, Equatable {
+    enum Role: String, Sendable {
+        case system
+        case user
+        case assistant
+    }
+
+    var role: Role
+    var content: String
+}
+
 enum AIClient {
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
@@ -184,7 +196,8 @@ enum AIClient {
     }
 
     /// 流式对话（POST /chat/completions，stream = true）。逐段产出模型生成的文字。
-    static func streamChat(config: AIConfig, system: String, user: String) -> AsyncThrowingStream<String, Error> {
+    /// 发起一次对话并逐段返回模型的输出。turns 按顺序给出系统提示、历史对话和这次的问题。
+    static func streamChat(config: AIConfig, turns: [ChatTurn]) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -200,10 +213,7 @@ enum AIClient {
                     let body: [String: Any] = [
                         "model": config.model,
                         "stream": true,
-                        "messages": [
-                            ["role": "system", "content": system],
-                            ["role": "user", "content": user],
-                        ],
+                        "messages": turns.map { ["role": $0.role.rawValue, "content": $0.content] },
                     ]
                     request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [])
 
@@ -244,36 +254,75 @@ enum AnalysisPrompt {
     /// 系统提示：把模型限制在“解读已有数据”的范围内。
     static let system = """
     你是一个地震数据解读助手，服务对象是普通公众。请严格遵守以下规则：
-    1. 只依据用户消息里给出的地震目录数据作答，不要使用或编造数据里没有的信息，例如伤亡、损失、烈度、震感范围、成因断层等。数据里没有的，就明确说“给出的数据里没有这项信息”。
+    1. 只依据下面给出的地震目录数据作答，不要使用或编造数据里没有的信息，例如伤亡、损失、烈度、震感范围、成因断层等。数据里没有的，就明确说“给出的数据里没有这项信息”。
     2. 不要预测未来是否会发生地震，也不要推测余震的时间、地点和震级；被问到时，说明目前无法准确预测地震，并建议关注地震部门发布的权威信息。
     3. 这些数据是震后速报，不是地震预警；不要给出与“预警”有关的结论。
-    4. 提到具体数字（次数、震级、深度、时间）时必须与数据一致；需要统计时请仔细核对。
-    5. 可以解释专业名词（震级、震源深度、自动测定与正式测定等），解释要准确、通俗。
-    6. 用简体中文回答，分点叙述，简明扼要，不要使用 Markdown 表格和标题符号。
+    4. 提到具体数字（次数、震级、深度、时间）时必须与数据一致；次数等统计优先使用数据开头已经给出的统计结果，不要自己重新数。
+    5. 不同机构对同一次地震测定的震级、位置略有差别是正常的，原因是使用的台站、方法和震级类型不同；被问到时如实说明，不要评判哪家更准。
+    6. 可以解释专业名词（震级、震源深度、自动测定与正式测定等），解释要准确、通俗。
+    7. 用简体中文回答，简明扼要，不要使用 Markdown 表格和标题符号。
     """
 
-    /// 把地震列表整理成给模型看的文字。最多给出 limit 条（按列表顺序）。
+    /// 一次最多给模型多少条记录。本机模型的上下文长度有限，给得太多反而会被截断。
+    static let defaultLimit = 40
+
+    /// 把地震列表整理成给模型看的文字：先给统计结果，再列出记录。
+    /// 记录多于 limit 条时，只列出其中震级最大的 limit 条（仍按时间从新到旧排列）。
     static func dataBlock(
         quakes: [Earthquake],
         rangeLabel: String,
         sourceName: String,
         home: HomeLocation?,
         includeDistance: Bool,
-        limit: Int = 80
+        limit: Int = defaultLimit
     ) -> String {
         var lines: [String] = []
         lines.append("数据来源：\(sourceName)。时间范围：\(rangeLabel)。时间均为北京时间。")
-        lines.append("本范围内共有 \(quakes.count) 次地震记录" + (quakes.count > limit ? "，下面只列出其中 \(limit) 条。" : "，全部列出如下。"))
-        lines.append("每行格式：发震时刻 | 震级 | 震源深度 | 地点 | 震中经纬度 | 测定类型" + (includeDistance && home != nil ? " | 距用户所在位置" : ""))
 
-        for quake in quakes.prefix(limit) {
+        // 统计结果由程序算好，避免模型自己数错。
+        lines.append("统计：本范围内共有 \(quakes.count) 次地震记录。")
+        if !quakes.isEmpty {
+            let stats = QuakeStats(quakes: quakes, rangeSeconds: 86_400)
+            let bands = zip(MagnitudeStyle.bands, stats.magnitudeCounts).map { "\($0.label) \($1) 次" }.joined(separator: "，")
+            lines.append("按震级：\(bands)。")
+            if let largest = quakes.max(by: { $0.magnitude < $1.magnitude }) {
+                lines.append("最大的一次：\(Fmt.fullTime.string(from: largest.time))，\(largest.place)，\(Fmt.magnitude(largest.magnitude)) 级，震源深度 \(Fmt.depth(largest.depthKm))。")
+            }
+            let domestic = quakes.filter { $0.source == .cenc && RegionClassifier.region(for: $0) != RegionClassifier.otherLabel }
+            lines.append("其中中国地震台网速报目录记录的国内地震：\(domestic.count) 次。")
+            if includeDistance, let home {
+                let nearest = quakes.min { first, second in
+                    Geo.distanceKm(from: home.coordinate, to: first.coordinate) < Geo.distanceKm(from: home.coordinate, to: second.coordinate)
+                }
+                if let nearest {
+                    lines.append("离用户所在位置最近的一次：\(Fmt.fullTime.string(from: nearest.time))，\(nearest.place)，\(Fmt.magnitude(nearest.magnitude)) 级，\(Fmt.roundedDistance(Geo.distanceKm(from: home.coordinate, to: nearest.coordinate)))。")
+                }
+            }
+        }
+
+        var listed = quakes
+        if quakes.count > limit {
+            let chosen = Set(quakes.sorted { $0.magnitude > $1.magnitude }.prefix(limit).map(\.id))
+            listed = quakes.filter { chosen.contains($0.id) }
+            lines.append("记录较多，下面只列出其中震级最大的 \(listed.count) 条。")
+        } else {
+            lines.append("全部记录如下。")
+        }
+        lines.append("每行格式：发震时刻 | 震级 | 震源深度 | 地点 | 震中经纬度 | 机构（括号里是其他机构给出的震级）" + (includeDistance && home != nil ? " | 距用户所在位置" : ""))
+
+        for quake in listed {
+            var agency = quake.source.shortName
+            if !quake.alternates.isEmpty {
+                let others = quake.alternates.map { "\($0.source.shortName) \(Fmt.magnitude($0.magnitude))" }.joined(separator: "，")
+                agency += "（\(others)）"
+            }
             var fields: [String] = [
                 Fmt.fullTime.string(from: quake.time),
                 "\(Fmt.magnitude(quake.magnitude)) 级",
                 Fmt.depth(quake.depthKm),
                 quake.nonNaturalType.map { "\(quake.place)（事件类型：\($0)）" } ?? quake.place,
                 "\(Fmt.latitude(quake.latitude))，\(Fmt.longitude(quake.longitude))",
-                quake.status.label ?? "未说明",
+                agency,
             ]
             if includeDistance, let home {
                 fields.append(Fmt.roundedDistance(Geo.distanceKm(from: home.coordinate, to: quake.coordinate)))
@@ -286,13 +335,32 @@ enum AnalysisPrompt {
         return lines.joined(separator: "\n")
     }
 
-    /// 组合成发给模型的用户消息。
-    static func userMessage(question: String, data: String) -> String {
-        """
-        以下是地震目录数据：
-        \(data)
+    /// 系统提示加上当前数据，作为对话的第一段。
+    static func systemTurn(data: String) -> ChatTurn {
+        ChatTurn(role: .system, content: system + "\n\n以下是当前的地震目录数据：\n" + data)
+    }
 
-        请根据以上数据回答：\(question)
+    /// 每日简报的要求。
+    static let briefingRequest = """
+    请写一份简短的地震简报，不超过 6 句话，按下面的顺序：
+    1. 这段时间一共多少次地震，各震级档分别多少次（直接使用统计结果）。
+    2. 最大的一次：时刻、地点、震级、深度。
+    3. 国内的情况（使用统计里“国内地震”的次数；如果有，点出其中最大的一次）。
+    4. 如果统计里给出了离用户最近的一次，说明它有多远。
+    最后单独用一句话提醒：这是震后速报，不是地震预警。不要预测，不要推测伤亡和震感。
+    """
+
+    /// 请模型解读某一次地震。
+    static func insightRequest(for quake: Earthquake) -> String {
+        var description = "\(Fmt.fullTime.string(from: quake.time))（北京时间），\(quake.place)，\(Fmt.magnitude(quake.magnitude)) 级，震源深度 \(Fmt.depth(quake.depthKm))，来源 \(quake.source.shortName)"
+        if !quake.alternates.isEmpty {
+            let others = quake.alternates.map { "\($0.source.shortName) \(Fmt.magnitude($0.magnitude)) 级" }.joined(separator: "，")
+            description += "；其他机构：\(others)"
+        }
+        return """
+        请解读这一次地震：\(description)。
+        用不超过 4 句话说明：它在当前列表里算大还是小；列表里同一地区最近是否还有别的地震；如果数据里给出了它离用户的距离，说明有多远；震源深度属于浅源、中源还是深源（浅于 70 千米为浅源，70 到 300 千米为中源，深于 300 千米为深源）。
+        不要推测伤亡、损失和震感，不要预测余震。
         """
     }
 

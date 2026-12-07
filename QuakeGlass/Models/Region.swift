@@ -35,13 +35,22 @@ enum RegionClassifier {
                 return displayName(for: province)
             }
             return otherLabel
-        case .usgs:
+        case .bmkg:
+            return "印度尼西亚及周边"
+        case .geonet:
+            return "新西兰及周边"
+        case .nrcan:
+            return "加拿大及周边"
+        case .hko:
+            return quake.place
+        case .usgs, .emsc, .gfz, .ga, .ingv:
+            // 这些机构的地名多为“某地, 国家或地区”，取最后一个逗号后面的部分。
             let text = quake.originalPlace ?? quake.place
-            if let range = text.range(of: ", ", options: .backwards) {
-                let tail = String(text[range.upperBound...]).trimmingCharacters(in: .whitespaces)
-                if !tail.isEmpty { return tail }
-            }
-            return text
+            guard let range = text.range(of: ", ", options: .backwards) else { return text }
+            let tail = String(text[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+            if tail.isEmpty { return text }
+            // EMSC 的地名全是大写，改成首字母大写，这样能和其他机构的同名地区归到一起。
+            return tail == tail.uppercased() && tail.count > 3 ? tail.capitalized : tail
         }
     }
 

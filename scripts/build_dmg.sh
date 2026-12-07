@@ -48,8 +48,8 @@ echo "==> 检查签名"
 codesign --verify --deep --strict --verbose=2 "$APP"
 
 echo "==> 自检"
-# 最多等 180 秒，避免联网检查卡住。
-perl -e 'alarm 180; exec @ARGV' "$BIN" --selftest
+# 最多等 8 分钟，避免联网检查卡住。
+perl -e 'alarm 480; exec @ARGV' "$BIN" --selftest
 
 VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")"
 STAGE="$BUILD_DIR/dmg-stage"

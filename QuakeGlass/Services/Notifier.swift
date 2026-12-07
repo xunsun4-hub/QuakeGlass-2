@@ -75,6 +75,18 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         center.add(request) { _ in }
     }
 
+    /// 发送“主动服务”生成的解读。点开通知会定位到对应的地震。
+    func postInsight(title: String, body: String, quakeID: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.subtitle = "由语言模型生成，可能有误，请以发布机构为准"
+        // 通知里放不下太长的文字。
+        content.body = body.count > 260 ? String(body.prefix(260)) + "…" : body
+        content.userInfo = [Notifier.quakeIDKey: quakeID]
+        let request = UNNotificationRequest(identifier: "insight.\(quakeID)", content: content, trigger: nil)
+        center.add(request) { _ in }
+    }
+
     /// 发送一条测试通知，用于在设置里检查通知是否正常。
     func postTest() {
         let content = UNMutableNotificationContent()

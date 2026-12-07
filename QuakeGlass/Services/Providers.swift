@@ -409,3 +409,449 @@ struct CENCProvider: EarthquakeProvider {
         return Page(quakes: quakes, pageCount: pageCount)
     }
 }
+
+// MARK: - 时间解析
+
+/// 解析各机构接口里的 UTC 时间。
+enum UTCTime {
+    private static let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        return calendar
+    }()
+
+    /// 解析不带时区偏移的 UTC 时间，例如
+    /// “2026-12-07T13:12:15.62Z”“2026-12-06T12:21:42.346000”“2026-12-07T03:00:27”。
+    static func parse(_ text: String) -> Date? {
+        var value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.hasSuffix("Z") || value.hasSuffix("z") { value.removeLast() }
+        let halves = value.split(separator: "T", omittingEmptySubsequences: false)
+        guard halves.count == 2 else { return nil }
+        let dateParts = halves[0].split(separator: "-", omittingEmptySubsequences: false)
+        let timeParts = halves[1].split(separator: ":", omittingEmptySubsequences: false)
+        guard dateParts.count == 3, timeParts.count == 3,
+              let year = Int(dateParts[0]), let month = Int(dateParts[1]), let day = Int(dateParts[2]),
+              let hour = Int(timeParts[0]), let minute = Int(timeParts[1]), let seconds = Double(timeParts[2]),
+              (1...12).contains(month), (1...31).contains(day),
+              (0...23).contains(hour), (0...59).contains(minute), (0.0..<61.0).contains(seconds)
+        else { return nil }
+        var components = DateComponents()
+        components.year = year
+        components.month = month
+        components.day = day
+        components.hour = hour
+        components.minute = minute
+        components.second = 0
+        guard let base = calendar.date(from: components) else { return nil }
+        return base.addingTimeInterval(seconds)
+    }
+
+    /// 解析带时区偏移的时间，例如“2026-12-06T17:33:58+00:00”“2026-12-05T13:49:00+08:00”。
+    static func parseWithOffset(_ text: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// 生成请求参数里用的 UTC 时间，例如“2026-12-07T13:12:15”。
+    static func queryString(_ date: Date) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        return String(format: "%04d-%02d-%02dT%02d:%02d:%02d",
+                      parts.year ?? 0, parts.month ?? 0, parts.day ?? 0,
+                      parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0)
+    }
+}
+
+// MARK: - FDSN 标准接口（EMSC、GFZ、INGV、GeoNet、NRCan）
+
+/// 国际数字地震台网联盟（FDSN）制定的地震事件查询接口，许多机构都按这个标准提供数据。
+/// 这里用它的文本格式（format=text）：第一行是以 # 开头的列名，之后每行一条记录，用 | 分隔。
+/// 各机构给出的列不完全一样，所以按列名取值，而不是按位置。
+struct FDSNProvider: EarthquakeProvider {
+    let source: QuakeSource
+    /// 查询地址，例如 https://geofon.gfz.de/fdsnws/event/1/query
+    let endpoint: String
+    /// 只取这个震级及以上的记录。
+    let minimumMagnitude: Double
+    /// 这个机构的接口是否支持 limit 参数（GeoNet 不支持）。
+    let supportsLimit: Bool
+
+    static let limit = 1000
+
+    static func requestURL(endpoint: String, minimumMagnitude: Double, supportsLimit: Bool,
+                           range: TimeRange, now: Date = Date()) -> URL? {
+        var components = URLComponents(string: endpoint)
+        // 起始时间比界面要显示的范围早一小时，留一点余量。
+        let start = range.cutoff(now: now).addingTimeInterval(-3600)
+        var items = [
+            URLQueryItem(name: "starttime", value: UTCTime.queryString(start)),
+            URLQueryItem(name: "minmagnitude", value: String(minimumMagnitude)),
+            URLQueryItem(name: "orderby", value: "time"),
+            URLQueryItem(name: "format", value: "text"),
+        ]
+        if supportsLimit {
+            items.append(URLQueryItem(name: "limit", value: String(limit)))
+        }
+        components?.queryItems = items
+        return components?.url
+    }
+
+    func fetch(range: TimeRange) async throws -> FetchResult {
+        guard let url = FDSNProvider.requestURL(endpoint: endpoint, minimumMagnitude: minimumMagnitude,
+                                                supportsLimit: supportsLimit, range: range) else {
+            throw ProviderError.badFormat("地址无效")
+        }
+        let data = try await Network.get(url)
+        let quakes = try FDSNProvider.parse(data, source: source)
+        var note: String?
+        if supportsLimit && quakes.count >= FDSNProvider.limit {
+            note = "\(source.shortName) 这段时间的记录较多，只取回了最新的 \(quakes.count) 条"
+        }
+        return FetchResult(quakes: quakes, note: note)
+    }
+
+    /// FDSN 标准规定的事件类型里，常见的几种对应的中文。
+    static func eventTypeLabel(_ raw: String) -> String? {
+        switch raw.lowercased() {
+        case "", "not reported", "outside of network interest": return nil
+        case "earthquake": return "天然地震"
+        case "explosion": return "爆炸"
+        case "quarry blast": return "采石场爆破"
+        case "mining explosion", "mine collapse", "mining event": return "矿山事件"
+        case "induced or triggered event", "induced earthquake": return "诱发地震"
+        case "anthropogenic event": return "人为事件"
+        case "nuclear explosion": return "核爆炸"
+        case "landslide": return "滑坡"
+        case "collapse": return "塌陷"
+        case "sonic boom": return "音爆"
+        case "other event", "other": return "其他事件"
+        default: return raw
+        }
+    }
+
+    /// 解析 FDSN 文本格式。没有任何记录（空内容）时返回空列表。
+    static func parse(_ data: Data, source: QuakeSource) throws -> [Earthquake] {
+        if data.isEmpty { return [] }
+        guard let text = String(data: data, encoding: .utf8) else {
+            throw ProviderError.badFormat("编码不是 UTF-8")
+        }
+        let lines = text.split(whereSeparator: \.isNewline).map(String.init)
+        guard let headerLine = lines.first(where: { $0.hasPrefix("#") }) else {
+            throw ProviderError.badFormat("没有列名行，不是 FDSN 文本格式")
+        }
+        let columns = headerLine.dropFirst().split(separator: "|", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        func index(_ name: String) -> Int? { columns.firstIndex(of: name) }
+        guard let idColumn = index("eventid"), let timeColumn = index("time"),
+              let latitudeColumn = index("latitude"), let longitudeColumn = index("longitude"),
+              let magnitudeColumn = index("magnitude") else {
+            throw ProviderError.badFormat("列名与 FDSN 文本格式不一致")
+        }
+        let depthColumn = index("depth/km")
+        let typeColumn = index("magtype")
+        let placeColumn = index("eventlocationname")
+        let eventTypeColumn = index("eventtype")
+
+        var quakes: [Earthquake] = []
+        var candidates = 0
+        var skipped = 0
+        for line in lines where !line.hasPrefix("#") {
+            let cells = line.split(separator: "|", omittingEmptySubsequences: false)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+            guard cells.count >= 5 else { continue }
+            candidates += 1
+            func cell(_ column: Int?) -> String? {
+                guard let column, cells.indices.contains(column), !cells[column].isEmpty else { return nil }
+                return cells[column]
+            }
+            guard let eventID = cell(idColumn),
+                  let timeText = cell(timeColumn), let time = UTCTime.parse(timeText),
+                  let latitudeText = cell(latitudeColumn), let latitude = Double(latitudeText),
+                  let longitudeText = cell(longitudeColumn), let longitude = Double(longitudeText),
+                  let magnitudeText = cell(magnitudeColumn), let magnitude = Double(magnitudeText),
+                  (-90.0...90.0).contains(latitude), (-180.0...180.0).contains(longitude),
+                  (-2.0...10.0).contains(magnitude)
+            else { continue }
+
+            let rawEventType = cell(eventTypeColumn) ?? ""
+            // 标准里的“not existing”表示这条记录已被撤销；
+            // “outside of network interest”是该台网记录到的、不在它关注范围内的远处地震，不作为它的结果。
+            let loweredEventType = rawEventType.lowercased()
+            if loweredEventType == "not existing" || loweredEventType == "outside of network interest" {
+                skipped += 1
+                continue
+            }
+            var eventType = eventTypeLabel(rawEventType)
+
+            var place = cell(placeColumn) ?? "未提供地名"
+            var originalPlace: String?
+            if source == .nrcan {
+                // 加拿大的地名是“英文/法文”两种写法，只保留英文；疑似工业活动相关的事件会写在地名里。
+                let english = place.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? place
+                if english != place { originalPlace = place }
+                place = english
+                let marker = "Suspected industry-related event, "
+                if place.hasPrefix(marker) {
+                    place = String(place.dropFirst(marker.count))
+                    eventType = "疑似与工业活动有关"
+                }
+            }
+
+            var depth: Double?
+            if let depthText = cell(depthColumn), let value = Double(depthText), value >= 0 {
+                depth = value
+            }
+
+            var detailURL: URL?
+            switch source {
+            case .emsc: detailURL = URL(string: "https://www.seismicportal.eu/eventdetails.html?unid=\(eventID)")
+            case .gfz: detailURL = URL(string: "https://geofon.gfz.de/eqinfo/event.php?id=\(eventID)")
+            case .ingv: detailURL = URL(string: "https://terremoti.ingv.it/event/\(eventID)")
+            case .geonet: detailURL = URL(string: "https://www.geonet.org.nz/earthquake/\(eventID)")
+            default: detailURL = nil
+            }
+
+            quakes.append(Earthquake(
+                id: "\(source.rawValue):\(eventID)",
+                source: source,
+                time: time,
+                latitude: latitude,
+                longitude: longitude,
+                depthKm: depth,
+                magnitude: magnitude,
+                magnitudeType: cell(typeColumn),
+                place: place,
+                originalPlace: originalPlace,
+                status: .unknown,
+                detailURL: detailURL ?? source.homepage,
+                tsunamiFlag: false,
+                eventType: eventType
+            ))
+        }
+        if candidates > 0 && quakes.isEmpty && skipped == 0 {
+            throw ProviderError.badFormat("记录无法识别")
+        }
+        quakes.sort { $0.time > $1.time }
+        return quakes
+    }
+}
+
+// MARK: - 澳大利亚地球科学局（GA）
+
+/// 澳大利亚地球科学局的“最近七天地震”图层（GeoJSON）。
+struct GAProvider: EarthquakeProvider {
+    let source = QuakeSource.ga
+    static let minimumMagnitude = 3.5
+    static let address = "https://earthquakes.ga.gov.au/geoserver/earthquakes/wfs?service=WFS&request=getfeature&typeNames=earthquakes:earthquakes_seven_days&outputFormat=application/json"
+
+    func fetch(range: TimeRange) async throws -> FetchResult {
+        guard let url = URL(string: GAProvider.address) else { throw ProviderError.badFormat("地址无效") }
+        let data = try await Network.get(url)
+        return FetchResult(quakes: try GAProvider.parse(data), note: nil)
+    }
+
+    static func parse(_ data: Data) throws -> [Earthquake] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let features = root["features"] as? [[String: Any]] else {
+            throw ProviderError.badFormat("不是预期的 GeoJSON")
+        }
+        var quakes: [Earthquake] = []
+        for feature in features {
+            guard let properties = feature["properties"] as? [String: Any],
+                  let eventID = properties["event_id"] as? String,
+                  // origin_time 是 UTC；同一条记录里的 epicentral_time 实际是当地时间，不能用。
+                  let timeText = properties["origin_time"] as? String, let time = UTCTime.parse(timeText),
+                  let latitude = (properties["latitude"] as? NSNumber)?.doubleValue,
+                  let longitude = (properties["longitude"] as? NSNumber)?.doubleValue,
+                  let magnitude = (properties["preferred_magnitude"] as? NSNumber)?.doubleValue,
+                  (-90.0...90.0).contains(latitude), (-180.0...180.0).contains(longitude),
+                  (-2.0...10.0).contains(magnitude), magnitude >= minimumMagnitude
+            else { continue }
+
+            var depth: Double?
+            if let value = (properties["depth"] as? NSNumber)?.doubleValue, value >= 0 { depth = value }
+            let mode = (properties["evaluation_mode"] as? String ?? "").lowercased()
+            let evaluation = (properties["evaluation_status"] as? String ?? "").lowercased()
+            var status = ReviewStatus.unknown
+            if mode == "automatic" {
+                status = .automatic
+            } else if mode == "manual" || evaluation == "reviewed" || evaluation == "confirmed" || evaluation == "final" {
+                status = .reviewed
+            }
+            quakes.append(Earthquake(
+                id: "ga:\(eventID)",
+                source: .ga,
+                time: time,
+                latitude: latitude,
+                longitude: longitude,
+                depthKm: depth,
+                magnitude: (magnitude * 10).rounded() / 10,
+                magnitudeType: properties["preferred_magnitude_type"] as? String,
+                place: (properties["description"] as? String) ?? "未提供地名",
+                originalPlace: nil,
+                status: status,
+                detailURL: URL(string: "https://earthquakes.ga.gov.au/event/\(eventID)") ?? QuakeSource.ga.homepage,
+                tsunamiFlag: false
+            ))
+        }
+        quakes.sort { $0.time > $1.time }
+        return quakes
+    }
+}
+
+// MARK: - 印度尼西亚 BMKG
+
+/// 印度尼西亚气象气候和地球物理局公开数据里的“最近的较大地震”列表（最近 15 条）。
+struct BMKGProvider: EarthquakeProvider {
+    let source = QuakeSource.bmkg
+    static let address = "https://data.bmkg.go.id/DataMKG/TEWS/gempaterkini.json"
+
+    func fetch(range: TimeRange) async throws -> FetchResult {
+        guard let url = URL(string: BMKGProvider.address) else { throw ProviderError.badFormat("地址无效") }
+        let data = try await Network.get(url)
+        return FetchResult(quakes: try BMKGProvider.parse(data), note: nil)
+    }
+
+    /// 印尼语的方位词。
+    private static let directions: [String: String] = [
+        "utara": "北", "selatan": "南", "timur": "东", "barat": "西",
+        "timurlaut": "东北", "tenggara": "东南", "baratdaya": "西南", "baratlaut": "西北",
+    ]
+
+    /// 把“74 km BaratLaut ROTENDAO-NTT”改写成“ROTENDAO-NTT 西北方向 74 公里”；认不出的原样返回。
+    static func localizedPlace(_ raw: String) -> String {
+        let parts = raw.split(separator: " ", maxSplits: 3, omittingEmptySubsequences: true).map(String.init)
+        guard parts.count == 4, Double(parts[0]) != nil, parts[1].lowercased() == "km",
+              let direction = directions[parts[2].lowercased()] else { return raw }
+        return "\(parts[3]) \(direction)方向 \(parts[0]) 公里"
+    }
+
+    static func parse(_ data: Data) throws -> [Earthquake] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let info = root["Infogempa"] as? [String: Any],
+              let items = info["gempa"] as? [[String: Any]] else {
+            throw ProviderError.badFormat("不是预期的 JSON 结构")
+        }
+        var quakes: [Earthquake] = []
+        for item in items {
+            guard let timeText = item["DateTime"] as? String, let time = UTCTime.parseWithOffset(timeText),
+                  let coordinates = item["Coordinates"] as? String,
+                  let magnitudeText = item["Magnitude"] as? String, let magnitude = Double(magnitudeText)
+            else { continue }
+            let pair = coordinates.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            guard pair.count == 2, let latitude = Double(pair[0]), let longitude = Double(pair[1]),
+                  (-90.0...90.0).contains(latitude), (-180.0...180.0).contains(longitude),
+                  (-2.0...10.0).contains(magnitude)
+            else { continue }
+
+            var depth: Double?
+            if let depthText = item["Kedalaman"] as? String,
+               let number = depthText.split(separator: " ").first, let value = Double(number), value >= 0 {
+                depth = value
+            }
+            let rawPlace = (item["Wilayah"] as? String) ?? ""
+            let place = rawPlace.isEmpty ? "未提供地名" : localizedPlace(rawPlace)
+            quakes.append(Earthquake(
+                id: "bmkg:\(timeText.filter(\.isNumber))_\(pair[0])_\(pair[1])",
+                source: .bmkg,
+                time: time,
+                latitude: latitude,
+                longitude: longitude,
+                depthKm: depth,
+                magnitude: magnitude,
+                magnitudeType: nil,
+                place: place,
+                originalPlace: place == rawPlace ? nil : rawPlace,
+                status: .unknown,
+                detailURL: QuakeSource.bmkg.homepage,
+                tsunamiFlag: false
+            ))
+        }
+        if !items.isEmpty && quakes.isEmpty {
+            throw ProviderError.badFormat("记录无法识别")
+        }
+        quakes.sort { $0.time > $1.time }
+        return quakes
+    }
+}
+
+// MARK: - 香港天文台
+
+/// 香港天文台开放数据里的“全球强烈地震速报”，只提供最近的一条。
+struct HKOProvider: EarthquakeProvider {
+    let source = QuakeSource.hko
+    static let address = "https://data.weather.gov.hk/weatherAPI/opendata/earthquake.php?dataType=qem&lang=sc"
+
+    func fetch(range: TimeRange) async throws -> FetchResult {
+        guard let url = URL(string: HKOProvider.address) else { throw ProviderError.badFormat("地址无效") }
+        let data = try await Network.get(url)
+        return FetchResult(quakes: try HKOProvider.parse(data), note: nil)
+    }
+
+    /// 没有速报时接口返回空对象 {}，这时返回空列表。
+    static func parse(_ data: Data) throws -> [Earthquake] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw ProviderError.badFormat("不是合法的 JSON")
+        }
+        if root.isEmpty { return [] }
+        guard let latitude = (root["lat"] as? NSNumber)?.doubleValue,
+              let longitude = (root["lon"] as? NSNumber)?.doubleValue,
+              let magnitude = (root["mag"] as? NSNumber)?.doubleValue,
+              let timeText = root["ptime"] as? String, let time = UTCTime.parseWithOffset(timeText),
+              (-90.0...90.0).contains(latitude), (-180.0...180.0).contains(longitude),
+              (-2.0...10.0).contains(magnitude)
+        else {
+            throw ProviderError.badFormat("速报内容无法识别")
+        }
+        let region = (root["region"] as? String) ?? ""
+        return [Earthquake(
+            id: "hko:\(timeText.filter(\.isNumber))",
+            source: .hko,
+            time: time,
+            latitude: latitude,
+            longitude: longitude,
+            depthKm: nil,
+            magnitude: magnitude,
+            magnitudeType: nil,
+            place: region.isEmpty ? "未提供地名" : region,
+            originalPlace: nil,
+            status: .unknown,
+            detailURL: QuakeSource.hko.homepage,
+            tsunamiFlag: false
+        )]
+    }
+}
+
+// MARK: - 各来源对应的取数方式
+
+enum ProviderFactory {
+    static func provider(for source: QuakeSource) -> any EarthquakeProvider {
+        switch source {
+        case .cenc:
+            return CENCProvider()
+        case .usgs:
+            return USGSProvider()
+        case .emsc:
+            return FDSNProvider(source: .emsc, endpoint: "https://www.seismicportal.eu/fdsnws/event/1/query",
+                                minimumMagnitude: 4.5, supportsLimit: true)
+        case .gfz:
+            return FDSNProvider(source: .gfz, endpoint: "https://geofon.gfz.de/fdsnws/event/1/query",
+                                minimumMagnitude: 4.5, supportsLimit: true)
+        case .ga:
+            return GAProvider()
+        case .bmkg:
+            return BMKGProvider()
+        case .geonet:
+            return FDSNProvider(source: .geonet, endpoint: "https://service.geonet.org.nz/fdsnws/event/1/query",
+                                minimumMagnitude: 4.0, supportsLimit: false)
+        case .ingv:
+            return FDSNProvider(source: .ingv, endpoint: "https://webservices.ingv.it/fdsnws/event/1/query",
+                                minimumMagnitude: 3.5, supportsLimit: true)
+        case .nrcan:
+            return FDSNProvider(source: .nrcan, endpoint: "https://www.earthquakescanada.nrcan.gc.ca/fdsnws/event/1/query",
+                                minimumMagnitude: 3.5, supportsLimit: true)
+        case .hko:
+            return HKOProvider()
+        }
+    }
+}
