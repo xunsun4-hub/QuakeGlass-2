@@ -10,6 +10,7 @@
 
 import json
 import socket
+import socketserver
 import sys
 import threading
 import time
@@ -67,13 +68,23 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
 
 
-class IPv6Server(ThreadingHTTPServer):
+class QuietServer(ThreadingHTTPServer):
+    """标准库的 HTTPServer 启动时会反查本机的完整主机名（socket.getfqdn），
+    在 macOS 上这一步可能去查询局域网，既慢，又会弹出“允许查找本地网络设备”的对话框。这里跳过它。"""
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name = "localhost"
+        self.server_port = self.server_address[1]
+
+
+class IPv6Server(QuietServer):
     address_family = socket.AF_INET6
 
 
 if __name__ == "__main__":
     # “localhost”可能先解析成 IPv6 的 ::1，所以 IPv4 和 IPv6 的本机地址都监听。
-    servers = [ThreadingHTTPServer(("127.0.0.1", 11434), Handler)]
+    servers = [QuietServer(("127.0.0.1", 11434), Handler)]
     try:
         servers.append(IPv6Server(("::1", 11434), Handler))
     except OSError as error:

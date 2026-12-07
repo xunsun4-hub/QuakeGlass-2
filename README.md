@@ -79,7 +79,7 @@ EMSC、GFZ、GeoNet、INGV、NRCan 使用的是国际通行的 FDSN 地震事件
 
 ## 自己编译
 
-需要 macOS 26.6 或更高版本和 Xcode 27。
+需要 Xcode 26.6 或更高版本（1.1 版在 Xcode 26.6 上编译并通过自检；1.0 版在 Xcode 27.1 上编译）。
 
 ```bash
 bash scripts/build_dmg.sh        # 生成 build/QuakeGlass-1.1.dmg
