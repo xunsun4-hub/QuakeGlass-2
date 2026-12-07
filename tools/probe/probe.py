@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-# 临时脚本（第二轮）：GeoNet 的参数、澳大利亚 GA 的字段、BMKG 的完整一条。用完即删。
+# 临时脚本（第三轮）：核对应用里要链接到的各机构网页是否存在。用完即删。
 import datetime
 import json
+import re
 import urllib.error
 import urllib.request
 
-UA = "QuakeGlass/1.1 (macOS)"
+UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
 now = datetime.datetime.now(datetime.timezone.utc)
 
 
@@ -16,45 +17,50 @@ def ago(days):
 def get(url):
     request = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*"})
     with urllib.request.urlopen(request, timeout=45) as response:
-        return response.status, response.read().decode("utf-8", errors="replace")
+        return response.status, response.geturl(), response.read().decode("utf-8", errors="replace")
 
 
-def show(label, url, lines=4, width=300):
-    print(f"## {label}\n   {url}")
+def page(label, url, expect=None):
     try:
-        status, text = get(url)
-        print(f"   HTTP {status}, {len(text)} 字符, {len(text.splitlines())} 行")
-        for line in text.splitlines()[:lines]:
-            print("   |", line[:width])
-        return text
+        status, final, text = get(url)
+        title = re.search(r"<title[^>]*>(.*?)</title>", text, flags=re.S | re.I)
+        found = "" if expect is None else f", 含“{expect}”: {expect in text}"
+        print(f"## {label}: HTTP {status}, {len(text)} 字符{found}\n   {url}\n   最终地址 {final}\n   标题 {title.group(1).strip()[:90] if title else None}")
     except urllib.error.HTTPError as error:
-        print(f"   HTTP 错误 {error.code}: {error.read()[:300]!r}")
+        print(f"## {label}: HTTP 错误 {error.code}\n   {url}")
     except Exception as error:  # noqa: BLE001
-        print(f"   失败: {error}")
+        print(f"## {label}: 失败 {error}\n   {url}")
+
+
+def first_id(url):
+    _, _, text = get(url)
+    for line in text.splitlines():
+        if not line.startswith("#"):
+            return line.split("|")[0].strip()
     return None
 
 
-base = "https://service.geonet.org.nz/fdsnws/event/1/query"
-show("GeoNet 不带 limit", f"{base}?starttime={ago(3)}&minmagnitude=4&orderby=time&format=text")
-show("GeoNet 不带 limit 和 orderby", f"{base}?starttime={ago(3)}&minmagnitude=4&format=text")
-show("GeoNet 没有结果时", f"{base}?starttime={ago(1)}&minmagnitude=9.5&format=text")
+start = ago(3)
+gfz = first_id(f"https://geofon.gfz.de/fdsnws/event/1/query?starttime={start}&minmagnitude=5&orderby=time&limit=1&format=text")
+ingv = first_id(f"https://webservices.ingv.it/fdsnws/event/1/query?starttime={ago(10)}&minmagnitude=3&orderby=time&limit=1&format=text")
+geonet = first_id(f"https://service.geonet.org.nz/fdsnws/event/1/query?starttime={start}&minmagnitude=4&orderby=time&format=text")
+emsc = first_id(f"https://www.seismicportal.eu/fdsnws/event/1/query?starttime={start}&minmagnitude=5&orderby=time&limit=1&format=text")
+_, _, ga_text = get("https://earthquakes.ga.gov.au/geoserver/earthquakes/wfs?service=WFS&request=getfeature&typeNames=earthquakes:earthquakes_seven_days&outputFormat=application/json&count=1")
+ga = json.loads(ga_text)["features"][0]["properties"]["event_id"]
+print("事件编号:", gfz, ingv, geonet, emsc, ga)
 
-ga = ("https://earthquakes.ga.gov.au/geoserver/earthquakes/wfs?service=WFS&request=getfeature"
-      "&typeNames=earthquakes:earthquakes_seven_days&outputFormat=application/json")
-text = show("澳大利亚 GA 七天", ga, lines=0)
-if text:
-    data = json.loads(text)
-    features = data.get("features", [])
-    print("   条数:", len(features))
-    if features:
-        print("   一条完整记录:", json.dumps(features[0], ensure_ascii=False)[:1800])
-        mags = sorted(f["properties"].get("preferred_magnitude") or -9 for f in features)
-        print("   震级范围:", mags[0], "~", mags[-1])
-
-text = show("印尼 BMKG", "https://data.bmkg.go.id/DataMKG/TEWS/gempaterkini.json", lines=0)
-if text:
-    items = json.loads(text)["Infogempa"]["gempa"]
-    print("   条数:", len(items))
-    for item in items[:3]:
-        print("   ", json.dumps(item, ensure_ascii=False))
-    print("   方位用词:", sorted({w for item in items for w in item.get("Wilayah", "").split()[2:3]}))
+page("GFZ 事件页", f"https://geofon.gfz.de/eqinfo/event.php?id={gfz}", gfz)
+page("GFZ 列表页", "https://geofon.gfz.de/eqinfo/list.php")
+page("INGV 事件页", f"https://terremoti.ingv.it/event/{ingv}", ingv)
+page("INGV 首页", "https://terremoti.ingv.it/")
+page("GeoNet 事件页", f"https://www.geonet.org.nz/earthquake/{geonet}", geonet)
+page("GeoNet 列表页", "https://www.geonet.org.nz/earthquake")
+page("GA 事件页", f"https://earthquakes.ga.gov.au/event/{ga}", ga)
+page("GA 首页", "https://earthquakes.ga.gov.au/")
+page("EMSC 事件页（seismicportal）", f"https://www.seismicportal.eu/eventdetails.html?unid={emsc}", emsc)
+page("EMSC 首页", "https://www.seismicportal.eu/")
+page("BMKG 最近地震页", "https://www.bmkg.go.id/gempabumi/gempabumi-terkini")
+page("BMKG 首页", "https://www.bmkg.go.id/")
+page("香港天文台 地震信息页", "https://www.hko.gov.hk/sc/gts/equake/quake-info.htm")
+page("香港天文台 开放数据说明", "https://www.hko.gov.hk/sc/weatherAPI/doc/files/HKO_Open_Data_API_Documentation_sc.pdf")
+page("加拿大 首页", "https://www.earthquakescanada.nrcan.gc.ca/index-en.php")
