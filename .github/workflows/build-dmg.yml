@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   build:
-    # 两台构建机同时做：首选 GitHub 的 Xcode 27 构建机（macOS 27，Apple 芯片）；
+    # 几台构建机同时做：首选 GitHub 的 Xcode 27 构建机（macOS 27，Apple 芯片）；
     # 它排不上队时，通用的 macOS 26 构建机用上面装的最新 Xcode 编译，至少能检查代码和打包。
     strategy:
       fail-fast: false
@@ -32,6 +32,11 @@ jobs:
             runner: macos-26
             select-xcode: true
             out-branch: claude/quakeglass-build-macos26
+          # Apple 芯片的 macOS 构建机最近经常排不上队；Intel 构建机是另一组机器。
+          - title: 备用 macOS 26 Intel 构建机
+            runner: macos-26-intel
+            select-xcode: true
+            out-branch: claude/quakeglass-build-intel
     name: ${{ matrix.title }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
