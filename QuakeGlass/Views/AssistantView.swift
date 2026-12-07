@@ -207,21 +207,15 @@ struct AssistantView: View {
 
     private var composer: some View {
         VStack(spacing: 10) {
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    ForEach(suggestions, id: \.self) { suggestion in
-                        Button(suggestion) {
-                            assistant.send(suggestion)
-                        }
-                        .buttonStyle(.glass)
-                        .controlSize(.small)
-                        .disabled(model.isEmpty || assistant.isBusy)
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 2)
+            // 一行放得下几个问题就显示几个，不出现滚动条。
+            ViewThatFits(in: .horizontal) {
+                suggestionRow(count: suggestions.count)
+                suggestionRow(count: 4)
+                suggestionRow(count: 3)
+                suggestionRow(count: 2)
+                suggestionRow(count: 1)
             }
-            .scrollIndicators(.hidden)
+            .padding(.horizontal, 18)
 
             inputField
 
@@ -245,6 +239,21 @@ struct AssistantView: View {
                 startPoint: .top,
                 endPoint: .bottom
             )
+        }
+    }
+
+    private func suggestionRow(count: Int) -> some View {
+        HStack(spacing: 8) {
+            ForEach(suggestions.prefix(count), id: \.self) { suggestion in
+                Button(suggestion) {
+                    assistant.send(suggestion)
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                .fixedSize()
+                .disabled(model.isEmpty || assistant.isBusy)
+            }
         }
     }
 

@@ -41,6 +41,11 @@ enum Fmt {
     }
 
     /// 相对时间：刚刚、5 分钟前、3 小时前、2 天前。
+    /// 列表里用的发震时刻：今天（北京时间）的只写时分，例如“23:23”；其他日子写“12月6日 23:23”。
+    static func listTime(_ date: Date, now: Date = Date()) -> String {
+        dayKey.string(from: date) == dayKey.string(from: now) ? clock.string(from: date) : shortTime.string(from: date)
+    }
+
     static func relative(_ date: Date, now: Date = Date()) -> String {
         let seconds = now.timeIntervalSince(date)
         if seconds < 60 { return "刚刚" }

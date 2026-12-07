@@ -315,6 +315,9 @@ enum SelfTest {
 
     private static func testFormatting() {
         print("[文字格式]")
+        let sameDayNow = Date(timeIntervalSince1970: 1_796_605_200)      // 北京时间 12 月 7 日 09:00
+        check("列表时刻：今天只写时分", Fmt.listTime(sameDayNow.addingTimeInterval(-3600), now: sameDayNow) == "08:00")
+        check("列表时刻：其他日子带日期", Fmt.listTime(sameDayNow.addingTimeInterval(-10 * 3600), now: sameDayNow) == "12月6日 23:00")
         check("能量的科学计数法", Fmt.energy(Geo.energyJoules(magnitude: 5)) == "2.0×10¹² 焦耳", Fmt.energy(Geo.energyJoules(magnitude: 5)))
         check("TNT 当量（吨）", Fmt.tntEquivalent(Geo.energyJoules(magnitude: 5)) == "480 吨", Fmt.tntEquivalent(Geo.energyJoules(magnitude: 5)))
         check("TNT 当量（万吨）", Fmt.tntEquivalent(Geo.energyJoules(magnitude: 6)) == "1.5 万吨", Fmt.tntEquivalent(Geo.energyJoules(magnitude: 6)))
